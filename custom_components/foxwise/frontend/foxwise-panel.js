@@ -1,4 +1,4 @@
-/* Thuis Energie – eigen energiescherm voor Home Assistant.
+/* Foxwise – eigen energie-app voor Home Assistant.
  * Eén bestand, geen build. Leest alleen entiteiten uit Home Assistant.
  * Pas de entiteit-ids hieronder aan als jouw installatie andere namen heeft.
  */
@@ -56,6 +56,13 @@ const HP_STATE = {
   dhw: "Warm water", off: "Uit", error: "Storing", unavailable: "Offline",
 };
 
+const BASE = window.__FOXWISE_BASE || (() => { try { return new URL(".", import.meta.url).href; } catch (e) { return ""; } })();
+
+const greeting = () => {
+  const h = new Date().getHours();
+  return h < 6 ? "Goedenacht" : h < 12 ? "Goedemorgen" : h < 18 ? "Goedemiddag" : "Goedenavond";
+};
+
 const DAYS = ["zondag", "maandag", "dinsdag", "woensdag", "donderdag", "vrijdag", "zaterdag"];
 const MONTHS = ["januari", "februari", "maart", "april", "mei", "juni", "juli", "augustus", "september", "oktober", "november", "december"];
 
@@ -83,7 +90,7 @@ const watt = (v) => (v == null ? "–" : Math.abs(v) >= 1000 ? `${nf(1).format(M
 const hh = (d) => `${String(d.getHours()).padStart(2, "0")}:00`;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-class ThuisEnergiePanel extends HTMLElement {
+class FoxwisePanel extends HTMLElement {
   constructor() {
     super();
     this._tab = "nu";
@@ -204,7 +211,7 @@ class ThuisEnergiePanel extends HTMLElement {
       value = watt(net);
       color = "var(--text)";
     } else {
-      label = "Je huis draait op eigen stroom";
+      label = "Je huis draait op eigen stroom. Van het net:";
       value = watt(net || 0);
       color = "var(--green)";
     }
@@ -213,14 +220,14 @@ class ThuisEnergiePanel extends HTMLElement {
     else sub = "Je batterij staat even stil.";
 
     const line = (d, on, col) =>
-      `<path d="${d}" stroke="#2A3440" stroke-width="2" fill="none"/>` +
+      `<path d="${d}" stroke="#C5D1BE" stroke-width="2" fill="none"/>` +
       (on ? `<path class="flow" d="${on}" stroke="${col}" stroke-width="2.5" fill="none" stroke-linecap="round"/>` : "");
     const C = "154 105";
     const lines =
-      line(`M${C} L60 50`, solar > 30 ? `M60 50 L${C}` : null, "#FBBF24") +
-      line(`M${C} L248 50`, net < -30 ? `M${C} L248 50` : net > 30 ? `M248 50 L${C}` : null, net < 0 ? "#34D399" : "#C9D1D9") +
-      line(`M${C} L60 160`, bat > 30 ? `M60 160 L${C}` : bat < -30 ? `M${C} L60 160` : null, "#60A5FA") +
-      line(`M${C} L248 160`, hp > 40 ? `M${C} L248 160` : null, "#F472B6");
+      line(`M${C} L60 50`, solar > 30 ? `M60 50 L${C}` : null, "#E9823B") +
+      line(`M${C} L248 50`, net < -30 ? `M${C} L248 50` : net > 30 ? `M248 50 L${C}` : null, net < 0 ? "#1E7A34" : "#8A9A90") +
+      line(`M${C} L60 160`, bat > 30 ? `M60 160 L${C}` : bat < -30 ? `M${C} L60 160` : null, "#41B236") +
+      line(`M${C} L248 160`, hp > 40 ? `M${C} L248 160` : null, "#254D3A");
 
     const node = (pos, icon, col, title, val, valCol, border) =>
       `<div class="node" style="${pos};border-color:${border || "var(--line)"}">${svg(icon, col)}<span class="muted s12">${title}</span><span class="num v">${val}</span></div>`.replace(
@@ -237,11 +244,11 @@ class ThuisEnergiePanel extends HTMLElement {
       </div>
       <div class="flowbox">
         <svg class="lines" viewBox="0 0 308 210" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>
-        ${node("left:2.6%;top:4%", "sun", "#FBBF24", "Zon", solar == null ? '<span class="muted s12">wordt gekoppeld</span>' : watt(solar))}
-        ${node("right:2.6%;top:4%", "grid", net < 0 ? "#34D399" : "#C9D1D9", "Net", net == null ? "–" : `${net < 0 ? "−" : ""}${watt(net)}`, net < 0 ? "var(--green)" : null, net < 0 ? "#1E4D3A" : null)}
-        <div class="node house">${svg("home", "#F2F5F8")}<span class="muted s12">Huis</span></div>
-        ${node("left:2.6%;bottom:4%", "battery", "#60A5FA", `Batterij ${num(soc)}%`, watt(bat), bat ? "var(--blue)" : null)}
-        ${node("right:2.6%;bottom:4%", "hp", "#F472B6", "Warmtepomp", watt(hp))}
+        ${node("left:2.6%;top:4%", "sun", "#E9823B", "Zon", solar == null ? '<span class="muted s12">wordt gekoppeld</span>' : watt(solar))}
+        ${node("right:2.6%;top:4%", "grid", net < 0 ? "#1E7A34" : "#8A9A90", "Net", net == null ? "–" : `${net < 0 ? "−" : ""}${watt(net)}`, net < 0 ? "var(--green)" : null, net < 0 ? "#BFDDB5" : null)}
+        <div class="node house">${svg("home", "#254D3A")}<span class="muted s12">Huis</span></div>
+        ${node("left:2.6%;bottom:4%", "battery", "#41B236", `Batterij ${num(soc)}%`, watt(bat), null)}
+        ${node("right:2.6%;bottom:4%", "hp", "#254D3A", "Warmtepomp", watt(hp))}
       </div>
     </section>`;
   }
@@ -258,7 +265,7 @@ class ThuisEnergiePanel extends HTMLElement {
     const bars = rows
       .map((r, i) => {
         const h = Math.round(14 + ((r.price - min) / span) * 82);
-        const c = i === 0 ? "#FBBF24" : bestSet.has(i) ? "#34D399" : "#2E3A47";
+        const c = i === 0 ? "#E9823B" : bestSet.has(i) ? "#1E7A34" : "#D9E2D3";
         return `<div class="bar" style="height:${h}px;background:${c}" title="${hh(r.from)}: ${eur(r.price, 3)}"></div>`;
       })
       .join("");
@@ -288,7 +295,7 @@ class ThuisEnergiePanel extends HTMLElement {
       : `Van ${hh(best.from)} tot ${hh(best.till)} kost stroom gemiddeld ${eur(best.mean, 2)} per kWh.${pct > 2 ? ` Dat is ${pct}% goedkoper dan nu.` : ""}`;
     return `
     <section class="card tip">
-      <div class="ico">${svg("clock", "#34D399", 20, 2)}</div>
+      <div class="ico">${svg("clock", "#FFFFFF", 20, 2)}</div>
       <div class="col g6">
         <span class="s15 b">${title.charAt(0).toUpperCase() + title.slice(1)}</span>
         <span class="soft s13 lh">${body}</span>
@@ -308,7 +315,7 @@ class ThuisEnergiePanel extends HTMLElement {
     const batTxt = bat > 30 ? `ontlaadt ${watt(bat)}` : bat < -30 ? `laadt ${watt(bat)}` : "in rust";
     return `
     <div class="tiles">
-      <section class="tile"><span class="muted s13">Warmtepomp bespaard</span><span class="num t24 green">${eur(hpSaved, 0)}</span><span class="muted s12">sinds installatie</span></section>
+      <section class="tile"><span class="muted s13">Warmtepomp bespaard</span><span class="num t24 orange">${eur(hpSaved, 0)}</span><span class="muted s12">sinds installatie</span></section>
       <section class="tile"><span class="muted s13">Gisteren betaald</span><span class="num t24">${eur(yTotal)}</span><span class="muted s12">stroom + gas − terug</span></section>
       <section class="tile"><span class="muted s13">Batterij</span><div class="meter"><div style="width:${soc || 0}%"></div></div><span class="num s15 b">${num(((soc || 0) / 100) * E.batCapacityKwh, 1)} van ${E.batCapacityKwh} kWh</span><span class="muted s12">${batTxt}</span></section>
       <section class="tile"><span class="muted s13">Warmtepomp</span><span class="s15 b">${hpText}</span><span class="muted s12">Binnen ${num(room, 1)} °C · buiten ${num(out, 1)} °C</span></section>
@@ -335,14 +342,14 @@ class ThuisEnergiePanel extends HTMLElement {
     const pct = exp ? Math.min(100, Math.round(((act || 0) / exp) * 100)) : 0;
     const warn =
       adv != null && exp != null && exp - adv > 20
-        ? `<div class="note warn">${svg("warn", "#FBBF24", 18, 2)}<span>Je voorschot is ${eur(exp - adv, 0)} lager dan wat Frank deze maand verwacht.</span></div>`
+        ? `<div class="note warn">${svg("warn", "#E9823B", 18, 2)}<span>Je voorschot is ${eur(exp - adv, 0)} lager dan wat Frank deze maand verwacht.</span></div>`
         : "";
 
     const saveRow = (name, sub, amount, dot, bg, pending) => `
       <div class="srow">
         <div class="sq" style="background:${bg}"><span style="background:${dot}"></span></div>
         <div class="col g2 grow"><span class="s15 b">${name}</span><span class="muted s12 lh">${sub}</span></div>
-        <span class="num s17 b ${pending ? "muted" : "green"}">${amount}</span>
+        <span class="num s17 b ${pending ? "muted" : "orange"}">${amount}</span>
       </div>`;
     const hp = this._n(E.hpSaved), bt = this._n(E.batTrade), bty = this._n(E.batTradeYesterday), ss = this._n(E.solarSteer);
     const month = this._n(E.savedMonth);
@@ -351,8 +358,8 @@ class ThuisEnergiePanel extends HTMLElement {
     const kind = this._priceKind;
     const parts =
       kind === "gas"
-        ? [["Gas inkoop incl. btw", this._n(E.gIn), "#60A5FA"], ["Energiebelasting incl. btw", this._n(E.gTax), "#FBBF24"], ["Inkoopvergoeding Frank", this._n(E.gFee), "#F472B6"]]
-        : [["Stroom inkoop incl. btw", this._n(E.pIn), "#60A5FA"], ["Energiebelasting incl. btw", this._n(E.pTax), "#FBBF24"], ["Inkoopvergoeding Frank", this._n(E.pFee), "#F472B6"]];
+        ? [["Gas inkoop incl. btw", this._n(E.gIn), "#41B236"], ["Energiebelasting incl. btw", this._n(E.gTax), "#E9823B"], ["Inkoopvergoeding Frank", this._n(E.gFee), "#254D3A"]]
+        : [["Stroom inkoop incl. btw", this._n(E.pIn), "#41B236"], ["Energiebelasting incl. btw", this._n(E.pTax), "#E9823B"], ["Inkoopvergoeding Frank", this._n(E.pFee), "#254D3A"]];
     const total = kind === "gas" ? this._n(E.gas) : this._n(E.price);
     const stack = parts.map(([, v, c]) => `<div style="flex:${Math.round(Math.max(v || 0, 0) * 1000)} 1 0;background:${c}"></div>`).join("");
     const legend = parts
@@ -383,13 +390,13 @@ class ThuisEnergiePanel extends HTMLElement {
           <section class="card">
             <div class="row between top">
               <div class="col g2"><h2>Wat je investeringen opleveren</h2><span class="muted s13">Wat je meer had betaald zonder</span></div>
-              ${month ? `<div class="col g2 right"><span class="muted s11">Deze maand</span><span class="num s17 b green">${plus(month)}</span></div>` : ""}
+              ${month ? `<div class="col g2 right"><span class="muted s11">Deze maand</span><span class="num s17 b orange">${plus(month)}</span></div>` : ""}
             </div>
-            ${saveRow("Warmtepomp", "sinds installatie, tegenover gas stoken", plus(hp, 0), "#34D399", "#0F2A20")}
-            ${saveRow("Batterijhandel Frank", bty != null ? `handel door Frank, gisteren ${eur(bty)}` : "handel door Frank", plus(bt), "#60A5FA", "#10233A")}
-            ${saveRow("Slim sturen zonnepanelen", "Frank, bij negatieve prijzen", plus(ss), "#FBBF24", "#2A2210")}
-            ${saveRow("Zonnepanelen", "live opwek wordt nog gekoppeld", "volgt", "#9AA6B2", "#1B232D", true)}
-            ${saveRow("Tado", "niet te meten, alleen als schatting", "n.v.t.", "#9AA6B2", "#1B232D", true)}
+            ${saveRow("Warmtepomp", "sinds installatie, tegenover gas stoken", plus(hp, 0), "#1E7A34", "#E8F3E3")}
+            ${saveRow("Batterijhandel Frank", bty != null ? `handel door Frank, gisteren ${eur(bty)}` : "handel door Frank", plus(bt), "#41B236", "#EAF4E6")}
+            ${saveRow("Slim sturen zonnepanelen", "Frank, bij negatieve prijzen", plus(ss), "#E9823B", "#FDF0E6")}
+            ${saveRow("Zonnepanelen", "live opwek wordt nog gekoppeld", "volgt", "#8A9A90", "#EEF2EA", true)}
+            ${saveRow("Tado", "niet te meten, alleen als schatting", "n.v.t.", "#8A9A90", "#EEF2EA", true)}
             <span class="muted s12 lh sep">Elke maand zie je hier het verschil. De warmtepomp rekent met 8,8 kWh warmte per m³ gas.</span>
           </section>
         </div>
@@ -443,15 +450,15 @@ class ThuisEnergiePanel extends HTMLElement {
           <div class="col g6">
             <span class="muted s12 caps">Zo ziet een melding eruit</span>
             <div class="push">
-              <div class="pico">${svg("bolt", "#0B0F14", 18, 2.2)}</div>
+              <div class="pico">${svg("bolt", "#FFFFFF", 18, 2.2)}</div>
               <div class="col g2 grow">
-                <div class="row between muted s12"><span>Thuis energie</span><span>20:00</span></div>
+                <div class="row between muted s12"><span>Foxwise</span><span>20:00</span></div>
                 <span class="s14 b">Goedkope stroom</span>
                 <span class="soft s13 lh">${ex}</span>
               </div>
             </div>
           </div>
-          ${anyHelper ? "" : `<div class="note">${svg("bell", "#9AA6B2", 18, 2)}<span>De meldingen worden nog ingesteld. Daarna kun je ze hier aan- en uitzetten.</span></div>`}
+          ${anyHelper ? "" : `<div class="note">${svg("bell", "#8A9A90", 18, 2)}<span>De meldingen worden nog ingesteld. Daarna kun je ze hier aan- en uitzetten.</span></div>`}
         </div>
         <div class="col g16">
           <section class="card list">${rows}</section>
@@ -466,11 +473,13 @@ class ThuisEnergiePanel extends HTMLElement {
 
   _head(kicker, title, extra = "") {
     return `
+      <div class="brand">
+        ${this._narrow ? `<button class="iconbtn" data-action="menu" aria-label="Menu">${svg("menu")}</button>` : ""}
+        <img class="logo" src="${BASE}foxwise-logo.png" alt="Foxwise">
+        <span class="hello">${greeting()}, familie Vos</span>
+      </div>
       <header class="row between end">
-        <div class="row g10">
-          ${this._narrow ? `<button class="iconbtn" data-action="menu" aria-label="Menu">${svg("menu")}</button>` : ""}
-          <div class="col g4"><span class="muted s13">${kicker}</span><h1>${title}</h1></div>
-        </div>
+        <div class="col g4"><span class="muted s13">${kicker}</span><h1>${title}</h1></div>
         ${extra}
       </header>`;
   }
@@ -493,72 +502,76 @@ class ThuisEnergiePanel extends HTMLElement {
   }
 }
 
-const CSS = `
-:host{display:block;min-height:100vh;background:#0B0F14;--bg:#0B0F14;--card:#141A21;--line:#222B35;--line2:#2E3A47;--text:#F2F5F8;--soft:#C9D1D9;--muted:#9AA6B2;--green:#34D399;--blue:#60A5FA;--amber:#FBBF24;
+const CSS = `:host{display:block;min-height:100vh;background:#F4F7F1;--bg:#F4F7F1;--card:#FFFFFF;--line:#E1E8DC;--line2:#CCD6C6;--text:#254D3A;--soft:#3D5E4C;--muted:#5F7367;--green:#1E7A34;--leaf:#41B236;--orange:#E9823B;--orange-t:#B4561A;
   color:var(--text);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 *{box-sizing:border-box}
 .page{min-height:100vh;display:flex;flex-direction:column}
-main{flex:1;width:100%;max-width:1120px;margin:0 auto;padding:max(24px,env(safe-area-inset-top)) 20px 32px;display:flex;flex-direction:column;gap:16px}
-h1{margin:0;font-size:28px;font-weight:600;letter-spacing:-.02em}
+main{flex:1;width:100%;max-width:1120px;margin:0 auto;padding:max(18px,env(safe-area-inset-top)) 20px 32px;display:flex;flex-direction:column;gap:16px}
+.brand{display:flex;align-items:center;gap:12px}
+.logo{height:44px;width:auto;display:block}
+.hello{margin-left:auto;font-size:13px;color:var(--muted);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+h1{margin:0;font-size:28px;font-weight:700;letter-spacing:-.02em}
 h2{margin:0;font-size:17px;font-weight:600}
 .num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
-.big{font-size:44px;font-weight:600;letter-spacing:-.02em;line-height:1.1}
-.mid{font-size:30px;font-weight:600}.unit{font-size:14px;font-weight:500}
-.t24{font-size:24px;font-weight:600}.t26{font-size:26px;font-weight:600}
+.big{font-size:44px;font-weight:700;letter-spacing:-.02em;line-height:1.1}
+.mid{font-size:30px;font-weight:700}.unit{font-size:14px;font-weight:500}
+.t24{font-size:24px;font-weight:700}.t26{font-size:26px;font-weight:700}
 .s11{font-size:11px}.s12{font-size:12px}.s13{font-size:13px}.s14{font-size:14px}.s15{font-size:15px}.s17{font-size:17px}
 .b{font-weight:600}.lh{line-height:1.45}.caps{text-transform:uppercase;letter-spacing:.08em}
-.muted{color:var(--muted)}.soft{color:var(--soft)}.green{color:var(--green)}
+.muted{color:var(--muted)}.soft{color:var(--soft)}.green{color:var(--green)}.orange{color:var(--orange-t)}
 .row{display:flex;align-items:center}.col{display:flex;flex-direction:column}
 .between{justify-content:space-between}.top{align-items:flex-start}.end{align-items:flex-end}.right{align-items:flex-end;white-space:nowrap;flex:none}
 .g2{gap:2px}.g4{gap:4px}.g6{gap:6px}.g10{gap:10px}.g16{gap:16px}.grow{flex:1;min-width:0}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px;align-items:start}
-.card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:20px;display:flex;flex-direction:column;gap:14px}
-.pill{font-size:12px;padding:6px 10px;border-radius:999px;background:#1B232D;color:var(--soft);white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
-.pill.ok{background:#0F2A20;color:var(--green)}.pill.warn{background:#2A2210;color:var(--amber)}
-.live i{width:7px;height:7px;border-radius:50%;background:var(--green);animation:pulse 2s ease-in-out infinite}
+.card{background:var(--card);border:1px solid var(--line);border-radius:24px;padding:20px;display:flex;flex-direction:column;gap:14px;box-shadow:0 1px 2px rgba(37,77,58,.04),0 6px 20px rgba(37,77,58,.05)}
+.pill{font-size:12px;font-weight:600;padding:6px 10px;border-radius:999px;background:#EEF2EA;color:var(--soft);white-space:nowrap;display:inline-flex;align-items:center;gap:6px}
+.pill.ok{background:#E8F3E3;color:var(--green)}.pill.warn{background:#FDF0E6;color:#A14E15}
+.live i{width:7px;height:7px;border-radius:50%;background:var(--leaf);animation:pulse 2s ease-in-out infinite}
 @keyframes pulse{50%{opacity:.35}}
 .flowbox{position:relative;height:250px;width:100%}
 .flowbox svg.lines{position:absolute;inset:0;width:100%;height:100%}
 .flow{stroke-dasharray:4 8;animation:flow 1.2s linear infinite}
 @keyframes flow{from{stroke-dashoffset:24}to{stroke-dashoffset:0}}
-.node{position:absolute;width:33.8%;display:flex;flex-direction:column;align-items:center;gap:4px;background:var(--bg);border:1px solid var(--line);border-radius:16px;padding:10px 6px;text-align:center}
-.node .v{font-size:15px;font-weight:600}
-.house{left:50%;top:50%;transform:translate(-50%,-50%);width:28%;background:#1B232D;border-color:var(--line2);border-radius:18px}
+.node{position:absolute;width:33.8%;display:flex;flex-direction:column;align-items:center;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:10px 6px;text-align:center}
+.node .v{font-size:15px;font-weight:700}
+.house{left:50%;top:50%;transform:translate(-50%,-50%);width:28%;background:#F4F7F1;border-color:var(--line2);border-radius:18px}
 .bars{display:flex;align-items:flex-end;gap:3px;height:96px}.bar{flex:1;border-radius:4px 4px 2px 2px}
-.tip{background:#0F2A20;border-color:#1E4D3A;flex-direction:row;align-items:flex-start;gap:14px;padding:18px 20px}
-.ico{width:40px;height:40px;flex:none;border-radius:12px;background:#134232;display:flex;align-items:center;justify-content:center}
+.tip{background:#E8F3E3;border-color:#CFE5C7;box-shadow:none;flex-direction:row;align-items:flex-start;gap:14px;padding:18px 20px}
+.ico{width:40px;height:40px;flex:none;border-radius:12px;background:var(--green);display:flex;align-items:center;justify-content:center}
 .tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:16px;display:flex;flex-direction:column;gap:6px}
-.meter{height:8px;border-radius:99px;background:var(--line);overflow:hidden}.meter>div{height:100%;background:var(--blue);border-radius:99px}
+.meter{height:8px;border-radius:99px;background:#E6ECE1;overflow:hidden}.meter>div{height:100%;background:var(--leaf);border-radius:99px}
 .meter.thick{height:10px}
 .three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;border-top:1px solid var(--line);padding-top:14px}
-.note{display:flex;gap:10px;align-items:flex-start;background:#1B232D;border-radius:14px;padding:12px;font-size:13px;line-height:1.45;color:var(--soft)}
-.note.warn{background:#2A2210;color:#F5D58A}.note svg{flex:none;margin-top:1px}
+.note{display:flex;gap:10px;align-items:flex-start;background:#EEF2EA;border-radius:14px;padding:12px;font-size:13px;line-height:1.45;color:var(--soft)}
+.note.warn{background:#FDF0E6;color:#8A4413}.note svg{flex:none;margin-top:1px}
 .srow{display:flex;align-items:center;gap:12px;padding:4px 0}
 .sq{width:40px;height:40px;flex:none;border-radius:12px;display:flex;align-items:center;justify-content:center}.sq span{width:12px;height:12px;border-radius:4px}
 .sep{border-top:1px solid var(--line);padding-top:12px}
-.seg{display:flex;background:var(--bg);border-radius:12px;padding:3px;gap:2px}
-.seg button{min-height:36px;padding:0 12px;border:0;border-radius:9px;font:600 13px inherit;font-family:inherit;cursor:pointer;background:transparent;color:var(--muted)}
-.seg button[aria-pressed=true]{background:var(--line);color:var(--text)}
-.seg.wide{background:transparent;padding:0;gap:8px}.seg.wide button{flex:1;min-height:44px;border:1px solid var(--line2);font-size:14px;color:var(--soft)}
-.seg.wide button[aria-pressed=true]{background:#0F2A20;border-color:#1E4D3A;color:var(--green)}
+.seg{display:flex;background:#EEF2EA;border-radius:12px;padding:3px;gap:2px}
+.seg button{min-height:36px;padding:0 12px;border:0;border-radius:9px;font-weight:600;font-size:13px;font-family:inherit;cursor:pointer;background:transparent;color:var(--muted)}
+.seg button[aria-pressed=true]{background:var(--card);color:var(--text);box-shadow:0 1px 3px rgba(37,77,58,.12)}
+.seg.wide{background:transparent;padding:0;gap:8px}.seg.wide button{flex:1;min-height:44px;border:1px solid var(--line2);font-size:14px;color:var(--soft);background:var(--card)}
+.seg.wide button[aria-pressed=true]{background:#E8F3E3;border-color:#BFDDB5;color:var(--green);box-shadow:none}
 .stack{display:flex;height:12px;border-radius:99px;overflow:hidden;gap:2px}
 .dot{width:10px;height:10px;border-radius:3px;flex:none}
-.push{background:#1B232D;border:1px solid var(--line2);border-radius:20px;padding:14px;display:flex;gap:12px}
-.pico{width:36px;height:36px;flex:none;border-radius:10px;background:var(--green);display:flex;align-items:center;justify-content:center}
+.push{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:14px;display:flex;gap:12px;box-shadow:0 6px 20px rgba(37,77,58,.08)}
+.pico{width:36px;height:36px;flex:none;border-radius:10px;background:#fff url("${BASE}foxwise-icon.png") center/30px no-repeat;border:1px solid var(--line)}
+.pico svg{display:none}
 .list{padding:6px 20px;gap:0}
 .nrow{display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--line)}.nrow:last-child{border-bottom:0}
 .sw{width:52px;height:32px;flex:none;border:0;border-radius:99px;padding:3px;cursor:pointer;display:flex;justify-content:flex-start;background:var(--line2)}
-.sw span{width:26px;height:26px;border-radius:50%;background:var(--text);display:block}
-.sw[aria-checked=true]{background:var(--green);justify-content:flex-end}.sw:disabled{opacity:.4;cursor:default}
+.sw span{width:26px;height:26px;border-radius:50%;background:#fff;display:block;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.sw[aria-checked=true]{background:var(--green);justify-content:flex-end}.sw:disabled{opacity:.45;cursor:default}
 button:disabled{cursor:default;opacity:.5}
-.iconbtn{width:44px;height:44px;border:0;border-radius:12px;background:var(--card);color:var(--text);display:flex;align-items:center;justify-content:center;cursor:pointer}
-nav{position:sticky;bottom:0;z-index:2;background:#0E1319;border-top:1px solid var(--line);display:flex;justify-content:center;gap:8px;padding:8px 8px max(10px,env(safe-area-inset-bottom))}
-nav button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:96px;min-height:52px;border:0;background:transparent;color:var(--muted);font:500 12px inherit;font-family:inherit;cursor:pointer;border-radius:12px}
-nav button[aria-current=page]{color:var(--text);font-weight:600}
+.iconbtn{width:44px;height:44px;border:0;border-radius:12px;background:var(--card);color:var(--text);display:flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid var(--line)}
+nav{position:sticky;bottom:0;z-index:2;background:rgba(255,255,255,.96);backdrop-filter:blur(8px);border-top:1px solid var(--line);display:flex;justify-content:center;gap:8px;padding:8px 8px max(10px,env(safe-area-inset-bottom))}
+nav button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:96px;min-height:52px;border:0;background:transparent;color:var(--muted);font-weight:500;font-size:12px;font-family:inherit;cursor:pointer;border-radius:12px}
+nav button[aria-current=page]{color:var(--green);font-weight:700}
 nav button:hover{color:var(--text)}
-button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+@media (max-width:420px){.logo{height:34px}.hello{font-size:12px}}
 @media (prefers-reduced-motion: reduce){.flow,.live i{animation:none}}
 `;
 
-if (!customElements.get("thuis-energie-panel")) customElements.define("thuis-energie-panel", ThuisEnergiePanel);
+if (!customElements.get("foxwise-panel")) customElements.define("foxwise-panel", FoxwisePanel);

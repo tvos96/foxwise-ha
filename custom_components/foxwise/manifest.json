@@ -1,13 +1,13 @@
 {
-  "domain": "thuis_energie",
-  "name": "Thuis Energie",
+  "domain": "foxwise",
+  "name": "Foxwise",
   "codeowners": ["@tvos96"],
   "config_flow": true,
   "dependencies": ["frontend", "http", "panel_custom"],
-  "documentation": "https://github.com/tvos96/thuis-energie-ha",
+  "documentation": "https://github.com/tvos96/foxwise-ha",
   "integration_type": "service",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/tvos96/thuis-energie-ha/issues",
+  "issue_tracker": "https://github.com/tvos96/foxwise-ha/issues",
   "requirements": [],
   "version": "0.1.0"
 }

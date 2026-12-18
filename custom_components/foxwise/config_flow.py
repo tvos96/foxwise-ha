@@ -1,4 +1,4 @@
-"""Config flow for Thuis Energie: one click, no settings."""
+"""Config flow for Foxwise: one click, no settings."""
 
 from __future__ import annotations
 
@@ -20,5 +20,5 @@ class ThuisEnergieConfigFlow(ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
         if user_input is not None:
-            return self.async_create_entry(title="Thuis Energie", data={})
+            return self.async_create_entry(title="Foxwise", data={})
         return self.async_show_form(step_id="user")

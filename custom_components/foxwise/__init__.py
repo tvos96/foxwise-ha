@@ -1,4 +1,4 @@
-"""Thuis Energie: a custom energy panel for Home Assistant."""
+"""Foxwise: a personal energy app inside Home Assistant."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass,
         webcomponent_name=PANEL_ELEMENT,
         frontend_url_path=PANEL_URL,
-        module_url=f"{STATIC_URL}/thuis-energie-panel.js?v={VERSION}",
+        module_url=f"{STATIC_URL}/foxwise-panel.js?v={VERSION}",
         sidebar_title=PANEL_TITLE,
         sidebar_icon=PANEL_ICON,
         require_admin=False,
