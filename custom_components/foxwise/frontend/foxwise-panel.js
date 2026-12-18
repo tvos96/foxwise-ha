@@ -40,6 +40,20 @@ const E = {
   yGasUse: "sensor.frank_energie_inzicht_verbruik_gas_gisteren",
   yBack: "sensor.frank_energie_inzicht_opbrengst_elektriciteit_gisteren",
   yBackUse: "sensor.frank_energie_inzicht_teruggeleverde_elektriciteit_gisteren",
+  pVatMarket: "sensor.frank_energie_stroomprijzen_huidige_elektriciteit_btw_over_marktprijs_2",
+  costPerDay: "sensor.frank_energie_kosten_kosten_per_dag_deze_maand_tot_vandaag",
+  costPerDayExp: "sensor.frank_energie_kosten_verwachte_kosten_per_dag_deze_maand",
+  avgMonth: "sensor.frank_energie_kosten_gemiddelde_kosten_per_maand_dit_jaar",
+  elecMonth: "sensor.stroom_afname_deze_maand",
+  backMonth: "sensor.stroom_teruglevering_deze_maand",
+  gasMonth: "sensor.gas_deze_maand",
+  elecCostMonth: "sensor.stroomkosten_deze_maand",
+  gasCostMonth: "sensor.gaskosten_deze_maand",
+  backEurMonth: "sensor.terugleververgoeding_deze_maand",
+  hpHeatMonth: "sensor.warmtepomp_warmte_deze_maand",
+  fixSupply: "number.frank_energie_kosten_vaste_leveringskosten",
+  fixGrid: "number.frank_energie_kosten_netbeheerkosten",
+  fixTaxCut: "number.frank_energie_kosten_vermindering_energiebelasting",
 };
 
 const NOTIFY = [
@@ -78,6 +92,7 @@ const ICON = {
   clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>',
   warn: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  leaf: '<path d="M11 20A7 7 0 0 1 4 13c0-6 6-9 16-9 0 10-3 16-9 16z"/><path d="M4 20c3-5 7-8 12-10"/>',
 };
 
 const svg = (name, color = "currentColor", size = 22, sw = 1.8) =>
@@ -327,51 +342,149 @@ class FoxwisePanel extends HTMLElement {
     const d = new Date();
     const date = `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} · ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
     return `
-      ${this._head(date.charAt(0).toUpperCase() + date.slice(1), "Je huis nu", `<span class="pill ok live"><i></i>Live</span>`)}
+      ${this._head(date.charAt(0).toUpperCase() + date.slice(1), "Je huis nu", this._livePill())}
       <div class="grid">
         <div class="col g16">${this._flowCard()}</div>
         <div class="col g16">${this._priceCard(P)}${this._tipCard(P)}${this._tiles()}</div>
       </div>`;
   }
 
+  _freshness() {
+    // Welke bronnen zijn offline of verouderd?
+    const issues = [];
+    const off = (id) => { const s = this._st(id); return !s || s.state === "unavailable" || s.state === "unknown"; };
+    const age = (id) => { const s = this._st(id); return s ? (Date.now() - new Date(s.last_updated).getTime()) / 60000 : 1e9; };
+    if (off(E.net) || age(E.net) > 3) issues.push("slimme meter");
+    if (off(E.batPower) || off(E.batSoc)) issues.push("batterij");
+    if (off(E.hpIn)) issues.push("warmtepomp");
+    if (off(E.price)) issues.push("stroomprijzen");
+    return issues;
+  }
+
+  _livePill() {
+    const issues = this._freshness();
+    if (!issues.length) return `<span class="pill ok live"><i></i>Live</span>`;
+    return `<span class="pill warn" title="Deze gegevens komen nu niet binnen">${svg("warn", "#A14E15", 14, 2)}Geen gegevens: ${issues.join(", ")}</span>`;
+  }
+
+  _monthStart(id) {
+    const s = this._st(id);
+    const lr = s && s.attributes.last_reset ? new Date(s.attributes.last_reset) : null;
+    return lr && lr.getDate() > 1 ? lr : null;
+  }
+
+  _savingsMonth() {
+    const hp = this._n(E.hpSavedMonth), bat = this._n(E.batSavedMonth), trade = this._n(E.batTrade);
+    const items = [
+      { name: "Warmtepomp", v: hp, est: true },
+      { name: "Thuisbatterij (eigen gebruik)", v: bat, est: true },
+      { name: "Batterijhandel Frank", v: trade },
+    ];
+    const total = items.reduce((a, i) => a + (i.v || 0), 0);
+    return { items, total };
+  }
+
+  _loadStats() {
+    if (!this._hass || this._statsLoading || (this._statsAt && Date.now() - this._statsAt < 30 * 60000)) return;
+    this._statsLoading = true;
+    const start = new Date(); start.setMonth(start.getMonth() - 13); start.setDate(1); start.setHours(0, 0, 0, 0);
+    this._hass
+      .callWS({ type: "recorder/statistics_during_period", start_time: start.toISOString(), period: "month",
+        statistic_ids: [E.actual, E.hpSavedMonth, E.batSavedMonth], types: ["max"] })
+      .then((r) => { this._stats = r || {}; })
+      .catch(() => { this._stats = {}; })
+      .finally(() => { this._statsLoading = false; this._statsAt = Date.now(); this._queue(true); });
+  }
+
+  _timeline() {
+    const months = new Map();
+    const key = (d) => `${d.getFullYear()}-${d.getMonth()}`;
+    const put = (d, field, v) => { const k = key(d); const m = months.get(k) || { d, cost: null, saved: 0 }; m[field] = field === "saved" ? m.saved + (v || 0) : v; months.set(k, m); };
+    const st = this._stats || {};
+    (st[E.actual] || []).forEach((r) => put(new Date(r.start), "cost", r.max));
+    (st[E.hpSavedMonth] || []).forEach((r) => put(new Date(r.start), "saved", r.max));
+    (st[E.batSavedMonth] || []).forEach((r) => put(new Date(r.start), "saved", r.max));
+    const now = new Date();
+    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const last = this._n(E.lastInvoice);
+    if (last != null && !(months.get(key(prev)) || {}).cost) put(prev, "cost", last);
+    const cur = new Date(now.getFullYear(), now.getMonth(), 1);
+    put(cur, "cost", this._n(E.expected));
+    const rows = [...months.values()].sort((a, b) => a.d - b.d).slice(-12);
+    const max = Math.max(1, ...rows.map((r) => (r.cost || 0) + Math.max(r.saved, 0)));
+    const avg = this._n(E.avgMonth);
+    const bars = rows.map((r) => {
+      const isCur = r.d.getMonth() === now.getMonth() && r.d.getFullYear() === now.getFullYear();
+      const hc = Math.round(((r.cost || 0) / max) * 120), hs = Math.round((Math.max(r.saved, 0) / max) * 120);
+      return `<div class="mcol"><span class="num s11 b">${r.cost == null ? "–" : eur(r.cost, 0)}</span>
+        <div class="mstack"><div class="msave" style="height:${hs}px"></div><div class="mcost${isCur ? " cur" : ""}" style="height:${hc}px"></div></div>
+        <span class="muted s11">${MONTHS[r.d.getMonth()].slice(0, 3)}</span></div>`;
+    }).join("");
+    return `
+      <section class="card">
+        <div class="col g2"><h2>Per maand</h2><span class="muted s13">Wat je betaalde${avg ? `, gemiddeld ${eur(avg, 0)} per maand dit jaar` : ""}</span></div>
+        <div class="months">${bars}</div>
+        <div class="row g16 s12 muted wrap"><span class="row g6"><span class="dot" style="background:#254D3A"></span>Betaald</span><span class="row g6"><span class="dot" style="background:var(--orange)"></span>Bespaard door investeringen</span><span class="row g6"><span class="dot" style="background:#9DBBA8"></span>Deze maand (verwacht)</span></div>
+        <span class="muted s12 lh">Home Assistant meet sinds december 2026. Elke maand komt er een staaf bij. Eerdere maanden haal ik niet uit Frank op; vorige maand komt van je laatste factuur.</span>
+      </section>`;
+  }
+
   _viewKosten() {
+    this._loadStats();
     const d = new Date();
     const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
     const exp = this._n(E.expected), act = this._n(E.actual);
     const last = this._n(E.lastInvoice), year = this._n(E.perYear), adv = this._n(E.advance);
+    const perDay = this._n(E.costPerDay), perDayExp = this._n(E.costPerDayExp);
     const pct = exp ? Math.min(100, Math.round(((act || 0) / exp) * 100)) : 0;
-    const warn =
-      adv != null && exp != null && exp - adv > 20
-        ? `<div class="note warn">${svg("warn", "#E9823B", 18, 2)}<span>Je voorschot is ${eur(exp - adv, 0)} lager dan wat Frank deze maand verwacht.</span></div>`
-        : "";
+    const S = this._savingsMonth();
+    const since = this._monthStart(E.hpSavedMonth);
+    const sinceTxt = since ? `gemeten sinds ${since.getDate()} ${MONTHS[since.getMonth()]}` : "deze maand";
 
-    const saveRow = (name, sub, amount, dot, bg, pending) => `
-      <div class="srow">
-        <div class="sq" style="background:${bg}"><span style="background:${dot}"></span></div>
-        <div class="col g2 grow"><span class="s15 b">${name}</span><span class="muted s12 lh">${sub}</span></div>
-        <span class="num s17 b ${pending ? "muted" : "orange"}">${amount}</span>
-      </div>`;
-    const hp = this._n(E.hpSaved), bt = this._n(E.batTrade), bty = this._n(E.batTradeYesterday), ss = this._n(E.solarSteer);
-    const month = this._n(E.savedMonth);
-    const plus = (v, dd = 2) => (v == null ? "–" : `${v >= 0 ? "+ " : ""}${eur(v, dd)}`);
+    let pace = "";
+    if (perDay != null && perDayExp != null) {
+      const diff = perDay - perDayExp;
+      pace = Math.abs(diff) < 0.5
+        ? `Je zit op koers: ongeveer ${eur(perDay)} per dag.`
+        : diff > 0
+          ? `Je verbruikt meer dan Frank verwachtte: ${eur(perDay)} per dag in plaats van ${eur(perDayExp)}.`
+          : `Je verbruikt minder dan Frank verwachtte: ${eur(perDay)} per dag in plaats van ${eur(perDayExp)}.`;
+    }
+    const warn = adv != null && exp != null && exp - adv > 20
+      ? `<div class="note warn">${svg("warn", "#B4561A", 18, 2)}<span>Je voorschot (${eur(adv)}) is ${eur(exp - adv, 0)} lager dan wat Frank deze maand verwacht. Verhoog je voorschot in de Frank-app om een grote naheffing te voorkomen.</span></div>`
+      : "";
 
-    const kind = this._priceKind;
-    const parts =
-      kind === "gas"
-        ? [["Gas inkoop incl. btw", this._n(E.gIn), "#41B236"], ["Energiebelasting incl. btw", this._n(E.gTax), "#E9823B"], ["Inkoopvergoeding Frank", this._n(E.gFee), "#254D3A"]]
-        : [["Stroom inkoop incl. btw", this._n(E.pIn), "#41B236"], ["Energiebelasting incl. btw", this._n(E.pTax), "#E9823B"], ["Inkoopvergoeding Frank", this._n(E.pFee), "#254D3A"]];
-    const total = kind === "gas" ? this._n(E.gas) : this._n(E.price);
-    const stack = parts.map(([, v, c]) => `<div style="flex:${Math.round(Math.max(v || 0, 0) * 1000)} 1 0;background:${c}"></div>`).join("");
-    const legend = parts
-      .map(([l, v, c]) => `<div class="row g10 s13"><span class="dot" style="background:${c}"></span><span class="grow soft">${l}</span><span class="num b">${eur(v, 3)}</span></div>`)
-      .join("");
+    // Met en zonder
+    const without = exp != null ? exp + S.total : null;
+    const withoutRows = S.items.map((i) =>
+      `<div class="row between s14"><span class="soft">${i.name}${i.est ? ' <span class="tag">schatting</span>' : ""}</span><span class="num b orange">${i.v == null ? "–" : (i.v >= 0 ? "+ " : "") + eur(i.v)}</span></div>`).join("");
 
-    const yRow = (l, v, cls = "") => `<div class="row between s14"><span class="soft">${l}</span><span class="num b ${cls}">${v}</span></div>`;
-    const ycost = this._n(E.yElecCost), yuse = this._n(E.yElecUse), ygc = this._n(E.yGasCost), ygu = this._n(E.yGasUse), yb = this._n(E.yBack), ybu = this._n(E.yBackUse);
-    const ytot = (ycost || 0) + (ygc || 0) - (yb || 0);
+    // Rekening
+    const kwh = this._n(E.elecMonth), m3 = this._n(E.gasMonth), back = this._n(E.backMonth);
+    const eCost = this._n(E.elecCostMonth), gCost = this._n(E.gasCostMonth), backEur = this._n(E.backEurMonth);
+    const ebE = kwh != null ? kwh * (this._n(E.pTax) || 0) : null;
+    const ebG = m3 != null ? m3 * (this._n(E.gTax) || 0) : null;
+    const fixed = [
+      ["Vaste leveringskosten", this._n(E.fixSupply)],
+      ["Netbeheerkosten", this._n(E.fixGrid)],
+      ["Korting energiebelasting", this._n(E.fixTaxCut)],
+    ];
+    const fixedSum = fixed.reduce((a, [, v]) => a + (v || 0), 0);
+    const bill = [
+      [`Stroom · ${num(kwh, 0)} kWh`, eCost != null && ebE != null ? eCost - ebE : null, "#41B236"],
+      [`Gas · ${num(m3, 1)} m³`, gCost != null && ebG != null ? gCost - ebG : null, "#1E7A34"],
+      ["Energiebelasting", ebE != null && ebG != null ? ebE + ebG : null, "#E9823B"],
+      [`Teruglevering · ${num(back, 0)} kWh`, backEur != null ? -backEur : null, "#9DBBA8"],
+    ];
+    const billRows = bill.map(([l, v, c]) => `<div class="row g10 s14"><span class="dot" style="background:${c}"></span><span class="grow soft">${l}</span><span class="num b">${eur(v)}</span></div>`).join("");
+    const fixedRows = fixed.map(([l, v]) => `<div class="row between s13"><span class="muted">${l}</span><span class="num">${eur(v)}</span></div>`).join("");
 
     return `
       ${this._head(`${MONTHS[d.getMonth()].charAt(0).toUpperCase() + MONTHS[d.getMonth()].slice(1)} ${d.getFullYear()}`, "Kosten")}
+      <section class="card hero">
+        <span class="s15 lh">Deze maand betaal je ongeveer <b class="num">${eur(exp, 0)}</b>.${S.total > 0.5 ? ` Je investeringen schelen je ${sinceTxt} al <b class="num orange">${eur(S.total)}</b>.` : ""}</span>
+        ${pace ? `<span class="soft s13 lh">${pace}</span>` : ""}
+      </section>
       <div class="grid">
         <div class="col g16">
           <section class="card">
@@ -383,41 +496,113 @@ class FoxwisePanel extends HTMLElement {
             <div class="three">
               <div class="col g2"><span class="muted s11">Vorige maand</span><span class="num s15 b">${eur(last)}</span></div>
               <div class="col g2"><span class="muted s11">Per jaar</span><span class="num s15 b">± ${eur(year, 0)}</span></div>
-              <div class="col g2"><span class="muted s11">Voorschot</span><span class="num s15 b" style="color:${warn ? "var(--amber)" : "var(--text)"}">${eur(adv)}</span></div>
+              <div class="col g2"><span class="muted s11">Voorschot</span><span class="num s15 b" style="color:${warn ? "var(--orange-t)" : "var(--text)"}">${eur(adv)}</span></div>
             </div>
             ${warn}
           </section>
           <section class="card">
-            <div class="row between top">
-              <div class="col g2"><h2>Wat je investeringen opleveren</h2><span class="muted s13">Wat je meer had betaald zonder</span></div>
-              ${month ? `<div class="col g2 right"><span class="muted s11">Deze maand</span><span class="num s17 b orange">${plus(month)}</span></div>` : ""}
+            <div class="col g2"><h2>Met en zonder je investeringen</h2><span class="muted s13">Deze maand, ${sinceTxt}</span></div>
+            <div class="compare">
+              <div class="col g2"><span class="muted s12">Met</span><span class="num t26">${eur(exp, 0)}</span></div>
+              <div class="col g2"><span class="muted s12">Zonder</span><span class="num t26 orange">${eur(without, 0)}</span></div>
             </div>
-            ${saveRow("Warmtepomp", "sinds installatie, tegenover gas stoken", plus(hp, 0), "#1E7A34", "#E8F3E3")}
-            ${saveRow("Batterijhandel Frank", bty != null ? `handel door Frank, gisteren ${eur(bty)}` : "handel door Frank", plus(bt), "#41B236", "#EAF4E6")}
-            ${saveRow("Slim sturen zonnepanelen", "Frank, bij negatieve prijzen", plus(ss), "#E9823B", "#FDF0E6")}
-            ${saveRow("Zonnepanelen", "live opwek wordt nog gekoppeld", "volgt", "#8A9A90", "#EEF2EA", true)}
-            ${saveRow("Tado", "niet te meten, alleen als schatting", "n.v.t.", "#8A9A90", "#EEF2EA", true)}
-            <span class="muted s12 lh sep">Elke maand zie je hier het verschil. De warmtepomp rekent met 8,8 kWh warmte per m³ gas.</span>
+            ${withoutRows}
+            <div class="row between s14"><span class="soft">Zonnepanelen</span><span class="muted">nog onbekend</span></div>
+            <span class="muted s12 lh sep">Zonnepanelen tellen mee zodra SolarEdge gekoppeld is. Tado laten we weg: wat die bespaart, kun je niet meten.</span>
           </section>
         </div>
         <div class="col g16">
           <section class="card">
-            <div class="row between"><h2>Waar je prijs uit bestaat</h2>
-              <div class="seg" role="group" aria-label="Kies stroom of gas">
-                <button data-action="kind" data-kind="stroom" aria-pressed="${kind !== "gas"}">Stroom</button>
-                <button data-action="kind" data-kind="gas" aria-pressed="${kind === "gas"}">Gas</button>
-              </div>
+            <div class="col g2"><h2>Waar je rekening uit bestaat</h2><span class="muted s13">Verbruik deze maand, ${sinceTxt}</span></div>
+            ${billRows}
+            <div class="sep col g6">
+              <span class="s13 b">Vaste bedragen per maand</span>
+              ${fixedRows}
+              <div class="row between s13"><span class="b">Samen</span><span class="num b">${eur(fixedSum)}</span></div>
             </div>
-            <span class="num t26">${eur(total, 3)} <span class="muted s14">per ${kind === "gas" ? "m³" : "kWh"} nu</span></span>
-            <div class="stack">${stack}</div>
-            ${legend}
+            <span class="muted s12 lh">De vaste bedragen komen uit de instellingen van je Frank-koppeling. Vergelijk ze één keer met je jaarafrekening.</span>
+          </section>
+          ${this._priceParts()}
+        </div>
+      </div>
+      ${this._timeline()}`;
+  }
+
+  _priceParts() {
+    const kind = this._priceKind;
+    const parts = kind === "gas"
+      ? [["Gas zelf (incl. btw)", this._n(E.gIn), "#41B236"], ["Energiebelasting (incl. btw)", this._n(E.gTax), "#E9823B"], ["Opslag Frank", this._n(E.gFee), "#254D3A"]]
+      : [["Stroom zelf (incl. btw)", this._n(E.pIn), "#41B236"], ["Energiebelasting (incl. btw)", this._n(E.pTax), "#E9823B"], ["Opslag Frank", this._n(E.pFee), "#254D3A"]];
+    const total = kind === "gas" ? this._n(E.gas) : this._n(E.price);
+    const stack = parts.map(([, v, c]) => `<div style="flex:${Math.round(Math.max(v || 0, 0) * 1000)} 1 0;background:${c}"></div>`).join("");
+    const legend = parts.map(([l, v, c]) => `<div class="row g10 s13"><span class="dot" style="background:${c}"></span><span class="grow soft">${l}</span><span class="num b">${eur(v, 3)}</span></div>`).join("");
+    return `
+      <section class="card">
+        <div class="row between"><h2>Prijs per ${kind === "gas" ? "m³" : "kWh"} nu</h2>
+          <div class="seg" role="group" aria-label="Kies stroom of gas">
+            <button data-action="kind" data-kind="stroom" aria-pressed="${kind !== "gas"}">Stroom</button>
+            <button data-action="kind" data-kind="gas" aria-pressed="${kind === "gas"}">Gas</button>
+          </div>
+        </div>
+        <span class="num t26">${eur(total, 3)}</span>
+        <div class="stack">${stack}</div>
+        ${legend}
+      </section>`;
+  }
+
+  _viewBesparing() {
+    const plus = (v, dd = 2) => (v == null ? "–" : `${v >= 0 ? "+ " : "− "}${eur(Math.abs(v), dd)}`);
+    const saveRow = (name, sub, amount, dot, bg, pending, est) => `
+      <div class="srow">
+        <div class="sq" style="background:${bg}"><span style="background:${dot}"></span></div>
+        <div class="col g2 grow"><span class="s15 b">${name}${est ? ' <span class="tag">schatting</span>' : ""}</span><span class="muted s12 lh">${sub}</span></div>
+        <span class="num s17 b ${pending ? "muted" : "orange"}">${amount}</span>
+      </div>`;
+    const hp = this._n(E.hpSaved), bt = this._n(E.batTrade), bty = this._n(E.batTradeYesterday), ss = this._n(E.solarSteer);
+
+    // Warmte
+    const heat = this._n(E.hpHeatMonth), gas = this._n(E.gasMonth);
+    const gasHeat = gas != null ? gas * 8.8 * 0.9 : null;
+    const share = heat != null && gasHeat != null && heat + gasHeat > 1 ? Math.round((heat / (heat + gasHeat)) * 100) : null;
+    const cop = this._n(E.hpCop);
+
+    // 2027
+    const yBack = this._n(E.yBackUse);
+    const loss = yBack != null ? yBack * ((this._n(E.pTax) || 0) + (this._n(E.pVatMarket) || 0)) : null;
+
+    return `
+      ${this._head("Wat het je oplevert", "Besparing")}
+      <div class="grid">
+        <div class="col g16">
+          <section class="card">
+            <div class="col g2"><h2>Sinds het begin</h2><span class="muted s13">Wat je meer had betaald zonder</span></div>
+            ${saveRow("Warmtepomp", "sinds installatie, tegenover stoken op gas", plus(hp, 0), "#41B236", "#E8F3E3", false, true)}
+            ${saveRow("Batterijhandel Frank", bty != null ? `Frank handelt met je batterij · gisteren ${eur(bty)}` : "Frank handelt met je batterij", plus(bt), "#1E7A34", "#EAF4E6")}
+            ${saveRow("Slim sturen zonnepanelen", "Frank zet de panelen uit bij negatieve prijzen", plus(ss), "#E9823B", "#FDF0E6")}
+            ${saveRow("Zonnepanelen", "opbrengst wordt gekoppeld zodra SolarEdge reageert", "volgt", "#8A9A90", "#EEF2EA", true)}
+            <div class="note">${svg("bell", "#5F7367", 18, 2)}<span><b>Hoe rekenen we?</b> De warmtepomp: de warmte die hij maakte, omgerekend naar gas (8,8 kWh per m³, ketel 90%), min de stroom die hij gebruikte, tegen de prijzen van dat uur. Dat is een schatting.</span></div>
           </section>
           <section class="card">
-            <h2>Gisteren</h2>
-            ${yRow(`Stroom · ${num(yuse, 1)} kWh`, eur(ycost))}
-            ${yRow(`Gas · ${num(ygu, 2)} m³`, eur(ygc))}
-            ${yRow(`Teruggeleverd · ${num(ybu, 1)} kWh`, eur(-(yb || 0)), "green")}
-            <div class="row between s15 sep"><span class="b">Totaal</span><span class="num b">${eur(ytot)}</span></div>
+            <div class="col g2"><h2>Waar je warmte vandaan komt</h2><span class="muted s13">Deze maand: warmtepomp en cv-ketel samen</span></div>
+            ${share == null ? `<span class="soft s13 lh">Wordt gemeten. Na een paar koude dagen zie je hier hoeveel warmte uit je warmtepomp komt.</span>` : `
+            <div class="stack tall"><div style="flex:${share} 1 0;background:#41B236"></div><div style="flex:${100 - share} 1 0;background:#E9823B"></div></div>
+            <div class="row between s13"><span class="row g6"><span class="dot" style="background:#41B236"></span>Warmtepomp ${share}%</span><span class="row g6"><span class="dot" style="background:#E9823B"></span>Gas ${100 - share}%</span></div>`}
+            <div class="row between s13 sep"><span class="soft">Rendement warmtepomp</span><span class="num b">${cop == null ? "–" : `${num(cop, 1)}×`}</span></div>
+            <span class="muted s12 lh">Rendement ${cop ? num(cop, 1) : "3,5"} betekent: voor elke kWh stroom maakt hij ${cop ? num(cop, 1) : "3,5"} kWh warmte. Gas wordt ook gebruikt voor warm water en koken, dus het gasdeel is een ruwe schatting.</span>
+          </section>
+        </div>
+        <div class="col g16">
+          <section class="card y2027">
+            <span class="pill warn" style="align-self:flex-start">Belangrijk: over ${Math.max(0, Math.ceil((new Date(2027, 0, 1) - new Date()) / 86400000))} dagen</span>
+            <h2>Je batterij en 1 januari 2027</h2>
+            <span class="soft s14 lh">Tot en met 31 december mag je stroom die je teruglevert wegstrepen tegen stroom die je gebruikt. Dat heet salderen.</span>
+            <span class="soft s14 lh">Vanaf 1 januari 2027 stopt dat. Teruggeleverde stroom levert dan alleen nog de kale stroomprijs op, zonder energiebelasting en btw. Frank rekent ook terugleverkosten.</span>
+            ${loss != null ? `<div class="note warn">${svg("warn", "#B4561A", 18, 2)}<span>Gisteren leverde je ${num(yBack, 1)} kWh terug. Zonder salderen had dat ongeveer <b>${eur(loss)}</b> minder opgeleverd. Schatting.</span></div>` : ""}
+            <span class="soft s14 lh"><b>Wat betekent dat voor jou?</b> Hoe meer stroom je zelf gebruikt of opslaat in je batterij, hoe meer je bespaart. Je batterij gaat vanaf januari echt voor je werken. Foxwise laat je dan zien wat dat oplevert.</span>
+          </section>
+          <section class="card">
+            <h2>Tado</h2>
+            <span class="soft s13 lh">Tado regelt je verwarming slimmer, maar wat dat bespaart kun je niet los meten: je weet niet wat je zonder Tado had gestookt. Daarom telt Foxwise Tado niet mee.</span>
           </section>
         </div>
       </div>`;
@@ -487,17 +672,18 @@ class FoxwisePanel extends HTMLElement {
   _nav() {
     const t = (id, icon, label) =>
       `<button data-action="tab" data-tab="${id}" ${this._tab === id ? 'aria-current="page"' : ""}>${svg(icon, "currentColor", 22, 2)}<span>${label}</span></button>`;
-    return `<nav aria-label="Hoofdmenu">${t("nu", "bolt", "Nu")}${t("kosten", "euro", "Kosten")}${t("meldingen", "bell", "Meldingen")}</nav>`;
+    return `<nav aria-label="Hoofdmenu">${t("nu", "bolt", "Nu")}${t("kosten", "euro", "Kosten")}${t("besparing", "leaf", "Besparing")}${t("meldingen", "bell", "Meldingen")}</nav>`;
   }
 
   _render() {
     if (!this.shadowRoot || !this._hass) return;
     const ids = Object.values(E).filter((v) => typeof v === "string");
     const extra = Object.keys(this._hass.states).filter((k) => k.startsWith("input_boolean.energie_melding_") || k === "input_select.energie_melding_drempel");
-    const sig = [this._tab, this._priceKind, this._narrow, ...ids.concat(extra).map((i) => this._hass.states[i]?.state)].join("|");
+    const sig = [this._tab, this._priceKind, this._narrow, this._statsAt, ...ids.concat(extra).map((i) => this._hass.states[i]?.state)].join("|");
     if (sig === this._sig) return;
     this._sig = sig;
-    const view = this._tab === "kosten" ? this._viewKosten() : this._tab === "meldingen" ? this._viewMeldingen() : this._viewNu();
+    const views = { kosten: () => this._viewKosten(), besparing: () => this._viewBesparing(), meldingen: () => this._viewMeldingen() };
+    const view = (views[this._tab] || (() => this._viewNu()))();
     this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="page"><main>${view}</main>${this._nav()}</div>`;
   }
 }
@@ -512,7 +698,7 @@ main{flex:1;width:100%;max-width:1120px;margin:0 auto;padding:max(18px,env(safe-
 .hello{margin-left:auto;font-size:13px;color:var(--muted);text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 h1{margin:0;font-size:28px;font-weight:700;letter-spacing:-.02em}
 h2{margin:0;font-size:17px;font-weight:600}
-.num{font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.num{font-variant-numeric:tabular-nums;letter-spacing:-.01em;white-space:nowrap}
 .big{font-size:44px;font-weight:700;letter-spacing:-.02em;line-height:1.1}
 .mid{font-size:30px;font-weight:700}.unit{font-size:14px;font-weight:500}
 .t24{font-size:24px;font-weight:700}.t26{font-size:26px;font-weight:700}
@@ -566,11 +752,21 @@ h2{margin:0;font-size:17px;font-weight:600}
 button:disabled{cursor:default;opacity:.5}
 .iconbtn{width:44px;height:44px;border:0;border-radius:12px;background:var(--card);color:var(--text);display:flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid var(--line)}
 nav{position:sticky;bottom:0;z-index:2;background:rgba(255,255,255,.96);backdrop-filter:blur(8px);border-top:1px solid var(--line);display:flex;justify-content:center;gap:8px;padding:8px 8px max(10px,env(safe-area-inset-bottom))}
-nav button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:96px;min-height:52px;border:0;background:transparent;color:var(--muted);font-weight:500;font-size:12px;font-family:inherit;cursor:pointer;border-radius:12px}
+nav button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:76px;flex:0 1 96px;min-height:52px;border:0;background:transparent;color:var(--muted);font-weight:500;font-size:12px;font-family:inherit;cursor:pointer;border-radius:12px}
 nav button[aria-current=page]{color:var(--green);font-weight:700}
 nav button:hover{color:var(--text)}
 button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 @media (max-width:420px){.logo{height:34px}.hello{font-size:12px}}
+.hero{background:#254D3A;border-color:#254D3A;color:#fff;gap:6px}.hero .soft{color:#D7E6DB}.hero .orange{color:#F6B07C}
+.tag{display:inline-block;font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:#5F7367;background:#EEF2EA;border-radius:6px;padding:2px 6px;vertical-align:middle}
+.compare{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;background:#F4F7F1;border-radius:16px;padding:14px}
+.stack.tall{height:16px}.wrap{flex-wrap:wrap}
+.months{display:flex;align-items:flex-end;gap:10px;min-height:170px;overflow-x:auto;padding-top:4px}
+.mcol{flex:1 0 44px;max-width:80px;display:flex;flex-direction:column;align-items:center;gap:6px}
+.mstack{width:100%;display:flex;flex-direction:column;justify-content:flex-end;height:124px}
+.mcost{background:#254D3A;border-radius:0 0 6px 6px;min-height:2px}.mcost.cur{background:#9DBBA8}
+.msave{background:var(--orange);border-radius:6px 6px 0 0}
+.y2027{border-color:#F3C9A6}
 @media (prefers-reduced-motion: reduce){.flow,.live i{animation:none}}
 `;
 

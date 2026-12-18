@@ -3,7 +3,8 @@
 Een persoonlijke energie-app voor Home Assistant, in de zijbalk onder **Foxwise**.
 
 - **Nu**: live energiestroom (net, batterij, warmtepomp, zon), stroomprijs per uur en het goedkoopste moment voor de vaatwasser.
-- **Kosten**: verwachte maandkosten, wat de warmtepomp en batterij opleveren, waar de prijs uit bestaat en de kosten van gisteren.
+- **Kosten**: maandkosten in één zin, met en zonder je investeringen, waar je rekening uit bestaat, prijsopbouw en een tijdlijn per maand.
+- **Besparing**: wat warmtepomp, batterij en zonnepanelen opleveren, warmte uit warmtepomp vs gas, en wat 1 januari 2027 (einde salderen) betekent.
 - **Meldingen**: aan/uit voor slimme meldingen (via `input_boolean.energie_melding_*`).
 
 Gemaakt voor een opstelling met Frank Energie, HomeWizard P1, Weheat en KSTAR (via [kstar-sync-ha](https://github.com/tvos96/kstar-sync-ha)).
