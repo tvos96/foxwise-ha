@@ -54,6 +54,14 @@ const E = {
   fixSupply: "number.frank_energie_kosten_vaste_leveringskosten",
   fixGrid: "number.frank_energie_kosten_netbeheerkosten",
   fixTaxCut: "number.frank_energie_kosten_vermindering_energiebelasting",
+  weather: "weather.thuis",
+  gasLast: "sensor.gasprijs_laatst_bekend",
+  sunNow: "sensor.solar_production_forecast_geschat_vermogen_nu",
+  sunToday: "sensor.solar_production_forecast_geschatte_energieproductie_vandaag",
+  sunRest: "sensor.solar_production_forecast_geschatte_energieproductie_resterend_vandaag",
+  sunTomorrow: "sensor.solar_production_forecast_geschatte_energieproductie_morgen",
+  sunPeakToday: "sensor.solar_production_forecast_tijdstip_hoogste_vermogenspiek_vandaag",
+  sunPeakTomorrow: "sensor.solar_production_forecast_tijdstip_hoogste_vermogenspiek_morgen",
 };
 
 const NOTIFY = [
@@ -92,6 +100,10 @@ const ICON = {
   clock: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M9 2h6"/>',
   warn: '<path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/>',
   menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
+  cloud: '<path d="M7 18h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.1 9.2 4.5 4.5 0 0 0 7 18z"/>',
+  rain: '<path d="M7 15h10a4 4 0 0 0 .5-7.97A6 6 0 0 0 6.1 6.2 4.5 4.5 0 0 0 7 15z"/><path d="M8 18l-1 3M12 18l-1 3M16 18l-1 3"/>',
+  moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
+  snow: '<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/>',
   leaf: '<path d="M11 20A7 7 0 0 1 4 13c0-6 6-9 16-9 0 10-3 16-9 16z"/><path d="M4 20c3-5 7-8 12-10"/>',
 };
 
@@ -134,6 +146,55 @@ class FoxwisePanel extends HTMLElement {
   }
   disconnectedCallback() {
     clearInterval(this._timer);
+    (this._unsubs || []).forEach((u) => u.then((f) => f && f()).catch(() => {}));
+    this._unsubs = null;
+  }
+
+  _subscribeWeather() {
+    if (this._unsubs || !this._hass || !this._hass.connection || !this._st(E.weather)) return;
+    this._unsubs = ["hourly", "daily"].map((type) =>
+      this._hass.connection.subscribeMessage((m) => { this["_wx_" + type] = m.forecast || []; this._queue(true); },
+        { type: "weather/subscribe_forecast", entity_id: E.weather, forecast_type: type }).catch(() => null));
+  }
+
+  _sun() {
+    const n = (id) => this._n(id);
+    const t = (id) => { const s = this._st(id); const d = s ? new Date(s.state) : null; return d && !isNaN(d) ? d : null; };
+    return { now: n(E.sunNow), today: n(E.sunToday), rest: n(E.sunRest), tomorrow: n(E.sunTomorrow), peakToday: t(E.sunPeakToday), peakTomorrow: t(E.sunPeakTomorrow) };
+  }
+
+  _wxIcon(c) {
+    if (/sunny/.test(c || "")) return "sun";
+    if (/night/.test(c || "")) return "moon";
+    if (/rain|pouring|lightning/.test(c || "")) return "rain";
+    if (/snow|hail/.test(c || "")) return "snow";
+    return "cloud";
+  }
+
+  _weatherCard() {
+    const w = this._st(E.weather);
+    if (!w) return "";
+    const COND = { sunny: "Zonnig", "clear-night": "Helder", partlycloudy: "Half bewolkt", cloudy: "Bewolkt", rainy: "Regen", pouring: "Zware regen", lightning: "Onweer", "lightning-rainy": "Onweer en regen", snowy: "Sneeuw", "snowy-rainy": "Natte sneeuw", fog: "Mist", windy: "Wind", "windy-variant": "Wind", hail: "Hagel", exceptional: "Bijzonder weer" };
+    const hourly = (this._wx_hourly || []).filter((h) => new Date(h.datetime) > Date.now() - 3600000).slice(0, 6);
+    const day = (this._wx_daily || [])[0];
+    const S = this._sun();
+    const hours = hourly.map((h) => `<div class="col g4 center"><span class="muted s11">${hh(new Date(h.datetime))}</span>${svg(this._wxIcon(h.condition), /sunny/.test(h.condition) ? "#E9823B" : "#5F7367", 20)}<span class="num s13 b">${num(h.temperature, 0)}°</span></div>`).join("");
+    const peak = (d) => (d ? `rond ${String(d.getHours()).padStart(2, "0")}:00` : "");
+    return `
+    <section class="card">
+      <div class="row between top">
+        <div class="row g10">${svg(this._wxIcon(w.state), /sunny/.test(w.state) ? "#E9823B" : "#254D3A", 34, 1.6)}
+          <div class="col g2"><span class="num mid">${num(w.attributes.temperature, 0)}°</span><span class="muted s13">${COND[w.state] || w.state}${day ? ` · ${num(day.templow, 0)}° tot ${num(day.temperature, 0)}°` : ""}</span></div>
+        </div>
+        <span class="muted s12">Weer thuis</span>
+      </div>
+      ${hours ? `<div class="hours">${hours}</div>` : ""}
+      <div class="sunrow">
+        ${svg("sun", "#E9823B", 20, 1.8)}
+        <span class="s13 lh grow">Zon vandaag nog <b class="num">${S.rest == null ? "–" : num(S.rest, 1) + " kWh"}</b>${S.peakToday && S.rest > 0.2 ? ` (piek ${peak(S.peakToday)})` : ""}. Morgen <b class="num">${S.tomorrow == null ? "–" : num(S.tomorrow, 1) + " kWh"}</b>${S.peakTomorrow ? ` ${peak(S.peakTomorrow)}` : ""}.</span>
+      </div>
+      <span class="muted s11">Zonneprognose van Forecast.Solar voor 9 panelen (3,78 kWp) op het zuiden.</span>
+    </section>`;
   }
 
   _queue(force) {
@@ -259,7 +320,7 @@ class FoxwisePanel extends HTMLElement {
       </div>
       <div class="flowbox">
         <svg class="lines" viewBox="0 0 308 210" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>
-        ${node("left:2.6%;top:4%", "sun", "#E9823B", "Zon", solar == null ? '<span class="muted s12">wordt gekoppeld</span>' : watt(solar))}
+        ${node("left:2.6%;top:4%", "sun", "#E9823B", "Zon", solar != null ? watt(solar) : this._n(E.sunNow) != null ? `<span class="s12">± ${watt(this._n(E.sunNow))}</span><span class="tag">prognose</span>` : '<span class="muted s12">wordt gekoppeld</span>')}
         ${node("right:2.6%;top:4%", "grid", net < 0 ? "#1E7A34" : "#8A9A90", "Net", net == null ? "–" : `${net < 0 ? "−" : ""}${watt(net)}`, net < 0 ? "var(--green)" : null, net < 0 ? "#BFDDB5" : null)}
         <div class="node house">${svg("home", "#254D3A")}<span class="muted s12">Huis</span></div>
         ${node("left:2.6%;bottom:4%", "battery", "#41B236", `Batterij ${num(soc)}%`, watt(bat), null)}
@@ -304,10 +365,24 @@ class FoxwisePanel extends HTMLElement {
     const { best, cur } = P;
     const pct = Math.round((1 - best.mean / cur.price) * 100);
     const nowIsBest = best.i === 0;
-    const title = nowIsBest ? "Nu is een goed moment voor de vaatwasser" : `Vaatwasser? ${this._dayWord(best.from)} om ${hh(best.from)}`;
-    const body = nowIsBest
+    let title = nowIsBest ? "Nu is een goed moment voor de vaatwasser" : `Vaatwasser? ${this._dayWord(best.from)} om ${hh(best.from)}`;
+    let body = nowIsBest
       ? `De komende 3 uur kost stroom gemiddeld ${eur(best.mean, 2)} per kWh. Goedkoper wordt het vandaag niet.`
       : `Van ${hh(best.from)} tot ${hh(best.till)} kost stroom gemiddeld ${eur(best.mean, 2)} per kWh.${pct > 2 ? ` Dat is ${pct}% goedkoper dan nu.` : ""}`;
+    // Zon meenemen: na het einde van salderen (2027) is eigen zonnestroom het voordeligst.
+    const S = this._sun();
+    const SUNNY = 4; // kWh op een dag: genoeg zon om een wasmachine of vaatwasser op te laten draaien
+    const noNetMetering = new Date() >= new Date(2027, 0, 1);
+    const sunDay = S.rest != null && S.rest >= SUNNY && S.peakToday && S.peakToday > new Date() ? { d: S.peakToday, kwh: S.rest, w: "vandaag" }
+      : S.tomorrow != null && S.tomorrow >= SUNNY && S.peakTomorrow ? { d: S.peakTomorrow, kwh: S.tomorrow, w: "morgen" } : null;
+    if (sunDay && noNetMetering) {
+      title = `Zonnig ${sunDay.w}: vaatwasser rond ${hh(sunDay.d)}`;
+      body = `Je panelen leveren ${sunDay.w} naar verwachting ${num(sunDay.kwh, 1)} kWh. Rond ${hh(sunDay.d)} draait je vaatwasser op je eigen zonnestroom. Dat is nu voordeliger dan 's nachts goedkope stroom kopen.`;
+    } else if (sunDay) {
+      body += ` ${sunDay.w.charAt(0).toUpperCase() + sunDay.w.slice(1)} wordt het zonnig (± ${num(sunDay.kwh, 1)} kWh). Tot 1 januari maakt dat weinig uit door salderen; daarna is draaien op eigen zon slimmer.`;
+    } else if (S.tomorrow != null) {
+      body += ` Morgen weinig zon (± ${num(S.tomorrow, 1)} kWh), dus goedkope stroom kopen is het voordeligst.`;
+    }
     return `
     <section class="card tip">
       <div class="ico">${svg("clock", "#FFFFFF", 20, 2)}</div>
@@ -321,19 +396,23 @@ class FoxwisePanel extends HTMLElement {
   _tiles() {
     const soc = this._n(E.batSoc);
     const bat = this._n(E.batPower);
-    const hpSaved = this._n(E.hpSaved);
+    const hpSaved = this._n(E.gasLast) == null ? null : this._n(E.hpSaved);
     const yc = this._n(E.yElecCost), yg = this._n(E.yGasCost), yb = this._n(E.yBack);
     const yTotal = yc == null && yg == null ? null : (yc || 0) + (yg || 0) - (yb || 0);
     const hpS = this._st(E.hpState);
     const hpText = hpS ? HP_STATE[hpS.state] || hpS.state : "–";
     const room = this._n(E.hpRoom), out = this._n(E.hpOutside);
     const batTxt = bat > 30 ? `ontlaadt ${watt(bat)}` : bat < -30 ? `laadt ${watt(bat)}` : "in rust";
+    const S = this._sun();
+    const sunPct = S.tomorrow != null ? Math.min(100, Math.round((S.tomorrow / E.batCapacityKwh) * 100)) : null;
+    const night = (this._wx_daily || [])[0];
+    const cold = night && night.templow != null && night.templow <= 2;
     return `
     <div class="tiles">
       <section class="tile"><span class="muted s13">Warmtepomp bespaard</span><span class="num t24 orange">${eur(hpSaved, 0)}</span><span class="muted s12">sinds installatie</span></section>
       <section class="tile"><span class="muted s13">Gisteren betaald</span><span class="num t24">${eur(yTotal)}</span><span class="muted s12">stroom + gas − terug</span></section>
-      <section class="tile"><span class="muted s13">Batterij</span><div class="meter"><div style="width:${soc || 0}%"></div></div><span class="num s15 b">${num(((soc || 0) / 100) * E.batCapacityKwh, 1)} van ${E.batCapacityKwh} kWh</span><span class="muted s12">${batTxt}</span></section>
-      <section class="tile"><span class="muted s13">Warmtepomp</span><span class="s15 b">${hpText}</span><span class="muted s12">Binnen ${num(room, 1)} °C · buiten ${num(out, 1)} °C</span></section>
+      <section class="tile"><span class="muted s13">Batterij</span><div class="meter"><div style="width:${soc || 0}%"></div></div><span class="num s15 b">${num(((soc || 0) / 100) * E.batCapacityKwh, 1)} van ${E.batCapacityKwh} kWh</span><span class="muted s12">${batTxt}</span>${sunPct != null ? `<span class="muted s12">Zon morgen vult ± ${sunPct}% (zonder eigen verbruik)</span>` : ""}</section>
+      <section class="tile"><span class="muted s13">Warmtepomp</span><span class="s15 b">${hpText}</span><span class="muted s12">Binnen ${num(room, 1)} °C · buiten ${num(out, 1)} °C</span>${night && night.templow != null ? `<span class="s12 ${cold ? "orange b" : "muted"}">${cold ? `Koude nacht (${num(night.templow, 0)} °C): warmtepomp draait meer` : `Vannacht ${num(night.templow, 0)} °C`}</span>` : ""}</section>
     </div>`;
   }
 
@@ -344,7 +423,7 @@ class FoxwisePanel extends HTMLElement {
     return `
       ${this._head(date.charAt(0).toUpperCase() + date.slice(1), "Je huis nu", this._livePill())}
       <div class="grid">
-        <div class="col g16">${this._flowCard()}</div>
+        <div class="col g16">${this._flowCard()}${this._weatherCard()}</div>
         <div class="col g16">${this._priceCard(P)}${this._tipCard(P)}${this._tiles()}</div>
       </div>`;
   }
@@ -358,6 +437,7 @@ class FoxwisePanel extends HTMLElement {
     if (off(E.batPower) || off(E.batSoc)) issues.push("batterij");
     if (off(E.hpIn)) issues.push("warmtepomp");
     if (off(E.price)) issues.push("stroomprijzen");
+    if (off(E.gas)) issues.push("gasprijzen");
     return issues;
   }
 
@@ -558,7 +638,7 @@ class FoxwisePanel extends HTMLElement {
         <div class="col g2 grow"><span class="s15 b">${name}${est ? ' <span class="tag">schatting</span>' : ""}</span><span class="muted s12 lh">${sub}</span></div>
         <span class="num s17 b ${pending ? "muted" : "orange"}">${amount}</span>
       </div>`;
-    const hp = this._n(E.hpSaved), bt = this._n(E.batTrade), bty = this._n(E.batTradeYesterday), ss = this._n(E.solarSteer);
+    const hp = this._n(E.gasLast) == null ? null : this._n(E.hpSaved), bt = this._n(E.batTrade), bty = this._n(E.batTradeYesterday), ss = this._n(E.solarSteer);
 
     // Warmte
     const heat = this._n(E.hpHeatMonth), gas = this._n(E.gasMonth);
@@ -579,7 +659,7 @@ class FoxwisePanel extends HTMLElement {
             ${saveRow("Warmtepomp", "sinds installatie, tegenover stoken op gas", plus(hp, 0), "#41B236", "#E8F3E3", false, true)}
             ${saveRow("Batterijhandel Frank", bty != null ? `Frank handelt met je batterij · gisteren ${eur(bty)}` : "Frank handelt met je batterij", plus(bt), "#1E7A34", "#EAF4E6")}
             ${saveRow("Slim sturen zonnepanelen", "Frank zet de panelen uit bij negatieve prijzen", plus(ss), "#E9823B", "#FDF0E6")}
-            ${saveRow("Zonnepanelen", "opbrengst wordt gekoppeld zodra SolarEdge reageert", "volgt", "#8A9A90", "#EEF2EA", true)}
+            ${saveRow("Zonnepanelen", "opbrengst wordt gekoppeld zodra SolarEdge reageert. Prognose staat al op Nu.", "volgt", "#8A9A90", "#EEF2EA", true)}
             <div class="note">${svg("bell", "#5F7367", 18, 2)}<span><b>Hoe rekenen we?</b> De warmtepomp: de warmte die hij maakte, omgerekend naar gas (8,8 kWh per m³, ketel 90%), min de stroom die hij gebruikte, tegen de prijzen van dat uur. Dat is een schatting.</span></div>
           </section>
           <section class="card">
@@ -679,7 +759,8 @@ class FoxwisePanel extends HTMLElement {
     if (!this.shadowRoot || !this._hass) return;
     const ids = Object.values(E).filter((v) => typeof v === "string");
     const extra = Object.keys(this._hass.states).filter((k) => k.startsWith("input_boolean.energie_melding_") || k === "input_select.energie_melding_drempel");
-    const sig = [this._tab, this._priceKind, this._narrow, this._statsAt, ...ids.concat(extra).map((i) => this._hass.states[i]?.state)].join("|");
+    this._subscribeWeather();
+    const sig = [this._tab, this._priceKind, this._narrow, this._statsAt, (this._wx_hourly || []).length && this._wx_hourly[0].datetime, (this._wx_daily || []).length && this._wx_daily[0].temperature, ...ids.concat(extra).map((i) => this._hass.states[i]?.state)].join("|");
     if (sig === this._sig) return;
     this._sig = sig;
     const views = { kosten: () => this._viewKosten(), besparing: () => this._viewBesparing(), meldingen: () => this._viewMeldingen() };
@@ -767,6 +848,9 @@ button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .mcost{background:#254D3A;border-radius:0 0 6px 6px;min-height:2px}.mcost.cur{background:#9DBBA8}
 .msave{background:var(--orange);border-radius:6px 6px 0 0}
 .y2027{border-color:#F3C9A6}
+.hours{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;border-top:1px solid var(--line);padding-top:12px}.center{align-items:center}
+.sunrow{display:flex;gap:10px;align-items:flex-start;background:#FDF0E6;border-radius:14px;padding:12px;color:var(--text)}.sunrow svg{flex:none}
+.node .tag{font-size:9px;padding:1px 5px}
 @media (prefers-reduced-motion: reduce){.flow,.live i{animation:none}}
 `;
 
