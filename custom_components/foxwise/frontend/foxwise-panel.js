@@ -66,11 +66,11 @@ const E = {
 
 const NOTIFY = [
   { id: "goedkoop", title: "Goedkoopste moment van de nacht", sub: "Elke avond om 20:00: wanneer je de vaatwasser of wasmachine het best aanzet" },
-  { id: "negatief", title: "Stroom is nu gratis of negatief", sub: "Meteen, zodra de prijs onder € 0 komt" },
+  { id: "negatief", title: "Stroom is nu gratis of negatief", sub: "Meteen, zodra stroom minder dan 1 cent per kWh kost" },
   { id: "zon", title: "Veel zon over", sub: "Als je meer dan 1,5 kW teruglevert en de batterij vol is" },
-  { id: "duur", title: "Duur uur komt eraan", sub: "Een half uur voor het duurste uur van de dag" },
-  { id: "maand", title: "Maandoverzicht", sub: "Op de 1e: wat je betaalde en wat je investeringen opleverden" },
-  { id: "storing", title: "Storing", sub: "Als de warmtepomp of batterij offline is of een storing meldt" },
+  { id: "duur", title: "Duur uur komt eraan", sub: "Een half uur voor het duurste uur van de dag, als dat echt duur is" },
+  { id: "maand", title: "Maandoverzicht", sub: "Op de laatste dag van de maand om 21:00: kosten en besparing" },
+  { id: "storing", title: "Storing", sub: "Als batterij, warmtepomp of slimme meter een half uur geen gegevens geeft" },
 ];
 
 const HP_STATE = {
