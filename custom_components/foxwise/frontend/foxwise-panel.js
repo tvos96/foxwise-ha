@@ -132,6 +132,35 @@ const fox = (mood = "blij", size = 84) =>
 // Home Assistant kan het schema niet zelf uitlezen; Foxwise vergelijkt de stand van de thermostaat hiermee.
 const TADO_SCHEDULE = [{ from: 0, to: 6, t: 19 }, { from: 6, to: 21.5, t: 19.5 }, { from: 21.5, to: 24, t: 19 }];
 const TADO_AWAY = 18.5;
+// Gegevens-check: waar komt elke waarde vandaan, en wat betekent hij voor jou?
+const SOURCES = [
+  [/meterkast_p1_meter/, "HomeWizard-meter"],
+  [/kstar/, "Thuisbatterij (KSTAR)"],
+  [/smart_battery_/, "Batterijhandel (Frank)"],
+  [/zolder_flint_p40/, "Warmtepomp (Weheat)"],
+  [/^climate\.(tado|woonkamer)/, "Thermostaat (Tado)"],
+  [/smart_panel_heater/, "Elektrisch paneel"],
+  [/frank_energie_(stroom|gas)prijzen/, "Prijzen (Frank)"],
+  [/frank_energie/, "Kosten en verbruik (Frank)"],
+  [/solar_production_forecast/, "Zonneprognose"],
+  [/solaredge/, "Zonnepanelen (SolarEdge)"],
+  [/^weather\./, "Weer"],
+];
+const LABEL = {
+  net: "Vermogen nu", batSoc: "Laadniveau", batPower: "Vermogen", hpIn: "Stroomverbruik nu", hpState: "Status",
+  hpRoom: "Kamertemperatuur", hpOutside: "Buitentemperatuur", hpCop: "Rendement", hpElec: "Stroomverbruik totaal",
+  hpHeatTotal: "Geleverde warmte totaal", tado: "Woonkamer", panel: "Paneel", price: "Stroomprijs nu", gas: "Gasprijs nu",
+  expected: "Verwachte kosten deze maand", actual: "Kosten tot vandaag", lastInvoice: "Factuur vorige maand",
+  costPerDay: "Kosten per dag", yElecCost: "Stroomkosten gisteren", yGasCost: "Gaskosten gisteren",
+  yGasUse: "Gasverbruik gisteren", yElecUse: "Stroomverbruik gisteren", yBack: "Teruglevering gisteren",
+  batTrade: "Handelsresultaat", elecMonth: "Stroom deze maand", gasMonth: "Gas deze maand",
+  elecCostMonth: "Stroomkosten deze maand", gasCostMonth: "Gaskosten deze maand", weather: "Weerbericht",
+  sunToday: "Zon vandaag", sunTomorrow: "Zon morgen", solarSteer: "Bonus slim sturen",
+};
+// Waarden die horen te veranderen: als ze dat te lang niet doen, is de koppeling waarschijnlijk vastgelopen (uren).
+const STALE = { net: 0.05, price: 3, hpOutside: 3, actual: 50, yElecCost: 50 };
+// Gasprijzen vallen bij Frank soms even weg; Foxwise rekent dan met de laatst bekende prijs.
+const SOFT = ["gas", "gIn", "gTax", "gFee"];
 const INSTALL = { battery: new Date(2026, 7, 25), heatpump: new Date(2026, 9, 26) };
 /* Vergelijking met een gemiddeld huishouden zoals het jouwe (pas aan voor jouw situatie).
  * Bronnen: Nibud/CBS en Consumentenbond: een stel in een appartement verbruikt ± 2.500 kWh stroom en 900 tot 1.100 m³ gas per jaar.
@@ -662,12 +691,18 @@ class FoxwisePanel extends HTMLElement {
 
     // 1. Oordeel van het vosje: één groot bedrag, één zin, de rest uitklapbaar.
     const broken = O.issues.some((i) => i !== "gasprijzen");
+    const HB = this._health().bad;
+    const missing = HB.length > 0;
+    // Ontbreekt iets waar bedragen op rusten? Dan tonen we geen bedrag dat misschien niet klopt.
+    const moneyOff = HB.some((r) => /Frank|Berekeningen/.test(r.src)) || O.issues.includes("stroomprijzen");
     const head = broken ? "Er is iets aan de hand"
+      : missing ? "Er ontbreken gegevens"
       : O.watch ? "Goed bezig, maar zet geld apart"
       : { blij: `${Mc} gaat goed`, neutraal: `${Mc} loopt zoals verwacht`, bezorgd: `${Mc} is duurder dan verwacht` }[O.mood];
-    const pill = broken || O.watch || O.mood === "bezorgd" ? ["warn", "Let op"] : O.mood === "blij" ? ["ok", "Goed bezig"] : ["", "Normaal"];
+    const pill = broken || missing || O.watch || O.mood === "bezorgd" ? ["warn", "Let op"] : O.mood === "blij" ? ["ok", "Goed bezig"] : ["", "Normaal"];
     let key = "";
-    if (broken) key = `Foxwise krijgt geen gegevens van: ${O.issues.join(", ")}.`;
+    if (broken) key = `Foxwise krijgt geen gegevens van: ${O.issues.join(", ")}. Kijk hieronder wat er ontbreekt.`;
+    else if (missing) key = "Een deel van de gegevens komt niet binnen. Kijk hieronder welke.";
     else if (O.settle != null && O.settle > 10) key = `Zet <b class="num orange-l">± ${eur(O.settle, 0)}</b> apart. Dat komt bij de volgende verrekening van Frank.`;
     else if (O.settle != null && O.settle < -10) key = `Je krijgt waarschijnlijk <b class="num ok-t">± ${eur(-O.settle, 0)}</b> terug van Frank.`;
     else if (O.settle != null) key = "Dat klopt met wat Frank vooraf rekent. Geen verrassingen.";
@@ -686,9 +721,9 @@ class FoxwisePanel extends HTMLElement {
         <div class="col g6 grow">
           <div class="row g6 wrap"><span class="pill ${pill[0]} on-dark">${pill[1]}</span>${O.prelim ? `<span class="pill on-dark">Voorlopig</span>` : ""}</div>
           <h2 class="t22">${head}</h2>
-          ${O.exp != null ? `<div class="col g2 bill"><span class="s13 soft">Je rekening voor ${M}</span><span class="num big">± ${eur(O.exp, 0)}</span></div>` : ""}
+          ${O.exp != null && !moneyOff ? `<div class="col g2 bill"><span class="s13 soft">Je rekening voor ${M}</span><span class="num big">± ${eur(O.exp, 0)}</span></div>` : ""}
           ${key ? `<span class="s15 lh soft">${key}</span>` : ""}
-          ${saveTxt ? `<span class="s15 lh soft">${saveTxt}</span>` : ""}
+          ${saveTxt && !missing && !broken ? `<span class="s15 lh soft">${saveTxt}</span>` : ""}
           ${how.length ? `<details class="how"><summary>Hoe rekenen we dit?</summary>${how.map((t) => `<p>${t}</p>`).join("")}</details>` : ""}
         </div>
       </section>`;
@@ -899,6 +934,7 @@ class FoxwisePanel extends HTMLElement {
     return `
       ${this._head(`${DAYS[O.now.getDay()].charAt(0).toUpperCase() + DAYS[O.now.getDay()].slice(1)} ${O.now.getDate()} ${M}`, "Overzicht", this._livePill())}
       ${verdict}
+      ${this._healthCard(false)}
       ${devStrip}
       ${tip}
       ${peer}
@@ -932,6 +968,65 @@ class FoxwisePanel extends HTMLElement {
     if (off(E.price)) issues.push("stroomprijzen");
     if (off(E.gas)) issues.push("gasprijzen");
     return issues;
+  }
+
+  _health() {
+    const now = Date.now();
+    const rows = [];
+    for (const [key, id] of Object.entries(E)) {
+      if (typeof id !== "string" || !id.includes(".")) continue;
+      const src = (SOURCES.find(([re]) => re.test(id)) || [null, "Berekeningen in Home Assistant"])[1];
+      const s = this._st(id);
+      const name = LABEL[key] || (s && s.attributes.friendly_name) || id.split(".")[1].replace(/_/g, " ");
+      let problem = null;
+      if (!s) problem = "bestaat niet meer (naam veranderd of koppeling verwijderd)";
+      else if (s.state === "unavailable") problem = `offline sinds ${this._ago(s.last_changed)}`;
+      else if (s.state === "unknown" && !id.startsWith("climate.")) problem = "nog geen waarde";
+      else if (STALE[key] && (now - new Date(s.last_changed).getTime()) / 3600e3 > STALE[key])
+        problem = `al ${this._ago(s.last_changed)} niet veranderd`;
+      rows.push({ key, id, src, name, problem, soft: SOFT.includes(key) && this._n(E.gasLast) != null });
+    }
+    const bad = rows.filter((r) => r.problem && !r.soft);
+    const bySrc = {};
+    rows.forEach((r) => { (bySrc[r.src] = bySrc[r.src] || []).push(r); });
+    return { rows, bad, bySrc };
+  }
+
+  _ago(t) {
+    const m = (Date.now() - new Date(t).getTime()) / 60000;
+    if (m < 90) return `${Math.max(1, Math.round(m))} min`;
+    if (m < 48 * 60) return `${Math.round(m / 60)} uur`;
+    return `${Math.round(m / 1440)} dagen`;
+  }
+
+  _healthCard(full) {
+    const Hh = this._health();
+    if (!full && !Hh.bad.length) return "";
+    const groups = Object.entries(Hh.bySrc).map(([src, rs]) => {
+      const bad = rs.filter((r) => r.problem && !r.soft);
+      const soft = rs.filter((r) => r.problem && r.soft);
+      if (!full && !bad.length) return "";
+      return `
+        <div class="tiprow">
+          <span class="status ${bad.length ? "bad" : "good"}" style="position:static;margin-top:6px"></span>
+          <div class="col g2 grow">
+            <span class="s15 b">${src}</span>
+            ${bad.length === rs.length && rs.length > 2 && new Set(bad.map((r) => r.problem)).size === 1
+              ? `<span class="soft s13 lh">Alle ${rs.length} waarden: ${bad[0].problem}.</span>`
+              : bad.length ? bad.map((r) => `<span class="soft s13 lh"><b>${esc(r.name)}</b>: ${r.problem}.</span>`).join("")
+              : `<span class="muted s13">${rs.length} ${rs.length === 1 ? "waarde komt" : "waarden komen"} binnen${soft.length ? ` (gasprijs even weg, we rekenen met de laatst bekende)` : ""}</span>`}
+          </div>
+        </div>`;
+    }).join("");
+    return `
+      <section class="card">
+        <div class="row between top g10"><div class="col g2"><h2>${full ? "Werkt alles?" : "Er ontbreken gegevens"}</h2><span class="muted s13">${full ? "Alle bronnen waar Foxwise mee rekent" : "Cijfers die hiervan afhangen tonen een streepje (–) of kloppen even niet"}</span></div>${Hh.bad.length ? `<span class="pill warn">${Hh.bad.length} ${Hh.bad.length === 1 ? "probleem" : "problemen"}</span>` : `<span class="pill ok">${svg("check", "currentColor", 14, 2.4)}Alles binnen</span>`}</div>
+        ${groups}
+        ${Hh.bad.length ? `<details class="how light"><summary>Wat kun je doen?</summary>
+          <p>Meestal lost het zich binnen een uur vanzelf op. Blijft het weg? Ga in Home Assistant naar Instellingen → Apparaten en diensten, kies de koppeling en klik op ⋮ → Herladen.</p>
+          <p>Staat er "bestaat niet meer"? Dan heeft een koppeling de naam van een waarde veranderd. Laat het Foxwise weten, dan past de app de naam aan.</p>
+        </details>` : ""}
+      </section>`;
   }
 
   _livePill() {
@@ -1253,6 +1348,7 @@ class FoxwisePanel extends HTMLElement {
         </div>
         <div class="col g16">
           <section class="card list">${rows}</section>
+          ${this._healthCard(true)}
           <section class="card">
             <h2>Goedkoop is voor jou</h2>
             <span class="soft s13 lh">Zoveel onder de gemiddelde prijs van de komende 24 uur. De app kijkt vooruit met de prijzen van Frank.</span>
