@@ -16,6 +16,8 @@ const E = {
   hpCop: "sensor.warmtepomp_rendement",
   hpElec: "sensor.zolder_flint_p40_heat_pump_elektrisch_verbruik", // totaal kWh sinds installatie
   solarKwp: 3.78,
+  tado: "climate.tado_smart_thermostat_ru3243857152", // woonkamer
+  panel: "climate.smart_panel_heater", // elektrisch paneel (geen vermogensmeter)
   hpHeatTotal: "sensor.zolder_flint_p40_heat_pump_geleverde_energie_verwarming", // totaal kWh warmte sinds installatie
   price: "sensor.frank_energie_stroomprijzen_huidige_elektriciteitsprijs_all_in_2",
   pIn: "sensor.frank_energie_stroomprijzen_huidige_elektriciteit_inkoopprijs_btw_2",
@@ -126,6 +128,10 @@ const fox = (mood = "blij", size = 84) =>
   `<img class="fox ${mood}" src="${BASE}fox-${mood}.png" width="${size}" height="${size}" alt="${FOX_ALT[mood] || ""}">`;
 
 /* Wanneer kwamen de investeringen erbij? Gebruikt voor de vergelijking met vroeger. */
+// Tado-schema woonkamer, overgenomen uit de Tado-app (21 dec 2026): elke dag hetzelfde.
+// Home Assistant kan het schema niet zelf uitlezen; Foxwise vergelijkt de stand van de thermostaat hiermee.
+const TADO_SCHEDULE = [{ from: 0, to: 6, t: 19 }, { from: 6, to: 21.5, t: 19.5 }, { from: 21.5, to: 24, t: 19 }];
+const TADO_AWAY = 18.5;
 const INSTALL = { battery: new Date(2026, 7, 25), heatpump: new Date(2026, 9, 26) };
 /* Vergelijking met een gemiddeld huishouden zoals het jouwe (pas aan voor jouw situatie).
  * Bronnen: Nibud/CBS en Consumentenbond: een stel in een appartement verbruikt ± 2.500 kWh stroom en 900 tot 1.100 m³ gas per jaar.
@@ -581,6 +587,64 @@ class FoxwisePanel extends HTMLElement {
     return { now, dim, since, days, ly, lyName, lyHeatNow, gdMonth, lyGasAdj, actual, frankExp, billDays, settle, peerBill, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, watch, prelim: days < 7, issues };
   }
 
+  _schedAt(d) {
+    const h = d.getHours() + d.getMinutes() / 60;
+    const b = TADO_SCHEDULE.find((x) => h >= x.from && h < x.to);
+    return b ? b.t : null;
+  }
+
+  _tips(O, P) {
+    const tips = [];
+    const st = (id) => this._st(id);
+    const hh = (d) => `${String(d.getHours()).padStart(2, "0")}:00`;
+    // Rendement van de warmtepomp, gemeten sinds installatie (warmte / stroom).
+    const heatT = this._n(E.hpHeatTotal), elecT = this._n(E.hpElec);
+    const cop = heatT && elecT > 10 ? heatT / elecT : null;
+
+    // 1. Elektrisch paneel staat te verwarmen
+    const pn = st(E.panel);
+    if (pn && pn.state === "heat" && pn.attributes.current_temperature != null && pn.attributes.temperature != null
+        && pn.attributes.current_temperature < pn.attributes.temperature) {
+      tips.push({ prio: 1, icon: "plug", color: "#B4561A", title: "Het elektrische paneel verwarmt nu",
+        text: `Het paneel staat op ${num(pn.attributes.temperature, 0)} °C en de kamer is ${num(pn.attributes.current_temperature, 1)} °C, dus het staat waarschijnlijk te stoken. Een paneel maakt van 1 kWh stroom 1 kWh warmte${cop ? `, je warmtepomp ${num(cop, 1)} kWh (gemeten sinds installatie). Warmte uit het paneel is dus ± ${num(cop, 1)} keer zo duur` : ""}. Zet het lager of uit als de kamer ook zonder warm genoeg wordt.` });
+    }
+
+    // 2. Thermostaat staat hoger dan het schema (handmatig aangepast)
+    const td = st(E.tado);
+    const plan = this._schedAt(new Date());
+    if (td && td.state !== "off" && td.attributes.temperature != null && plan != null && td.attributes.temperature >= plan + 0.5) {
+      tips.push({ prio: 2, icon: "thermo", color: "#B4561A", title: `Woonkamer staat op ${num(td.attributes.temperature, 1)} °C`,
+        text: `Volgens jullie schema hoort het nu ${num(plan, 1)} °C te zijn. Iemand heeft de thermostaat waarschijnlijk hoger gezet. Een hogere stand kost meer energie, ook met een warmtepomp. Zet hem terug op het schema als het warm genoeg is.` });
+    }
+
+    // 3. De ketel stookte gisteren meer dan voor warm water en koken nodig is, terwijl het niet koud was
+    const yGas = this._n(E.yGasUse), temps = this._temps || [];
+    const yT = temps.length >= 2 ? temps[temps.length - 2] : null;
+    if (yGas != null && yT != null && O.base != null && yT >= 6 && yGas > O.base + 1) {
+      tips.push({ prio: 2, icon: "flame", color: "#E9823B", title: "De cv-ketel sprong gisteren bij",
+        text: `Gisteren ging er ${num(yGas, 1)} m³ gas door, terwijl het buiten gemiddeld ${num(yT, 1)} °C was. Voor warm water en koken gebruikten jullie vroeger ± ${num(O.base, 1)} m³ per dag. De rest ging naar verwarming door de ketel. Bij deze temperatuur kan de warmtepomp dat meestal zelf, en dat is goedkoper. Vraag je installateur bij welke buitentemperatuur de ketel mag bijspringen.` });
+    }
+
+    // 4. Stroomprijs: nu duur, of straks duidelijk goedkoper
+    if (P && P.best) {
+      if (P.cur.price >= P.avg * 1.15 && P.best.from > new Date()) {
+        tips.push({ prio: 3, icon: "bolt", color: "#B4561A", title: "Stroom is nu duur",
+          text: `Nu ${eur(P.cur.price, 3)} per kWh. ${this._dayWord(P.best.from).charAt(0).toUpperCase() + this._dayWord(P.best.from).slice(1)} van ${hh(P.best.from)} tot ${hh(P.best.till)} is het gemiddeld ${eur(P.best.mean, 3)}. Wacht met wassen, drogen en vaatwassen als het kan.` });
+      } else if (P.best.mean < P.avg * 0.85) {
+        tips.push({ prio: 3, icon: "bolt", color: "#1E7A34", title: `Goedkope stroom ${this._dayWord(P.best.from)}`,
+          text: `Van ${hh(P.best.from)} tot ${hh(P.best.till)} kost stroom gemiddeld ${eur(P.best.mean, 3)} per kWh, ${Math.round((1 - P.best.mean / P.avg) * 100)}% onder het gemiddelde. Zet dan de wasmachine, droger of vaatwasser aan.` });
+      }
+    }
+
+    // 5. Daginstelling boven het advies van Milieu Centraal
+    const day = Math.max(...TADO_SCHEDULE.map((b) => b.t));
+    if (day > 19) {
+      tips.push({ prio: 4, icon: "thermo", color: "#5F7367", title: `Overdag ${num(day, 1)} °C`,
+        text: `Milieu Centraal raadt aan om de thermostaat overdag niet hoger dan 19 °C te zetten. Jullie schema staat een halve graad hoger. Als 19 °C comfortabel voelt, scheelt dat stookkosten.`, src: "Milieu Centraal, slim verwarmen met een warmtepomp" });
+    }
+    return tips.sort((a, b) => a.prio - b.prio).slice(0, 3);
+  }
+
   _chip(pct, goodWhenDown = true) {
     if (pct == null) return "";
     const a = Math.abs(pct);
@@ -648,17 +712,24 @@ class FoxwisePanel extends HTMLElement {
           </div>`).join("")}
       </section>`;
 
-    // 1c. Eén tip voor vandaag
+    // 1c. Tips voor nu: alleen als de data ze onderbouwt
     const P = this._prices();
-    let tip = "";
-    if (P && P.best && P.best.mean < P.avg * 0.85) {
-      const hh = (d) => `${String(d.getHours()).padStart(2, "0")}:00`;
-      tip = `
-      <section class="card tipbar">
-        <span class="mico" style="color:#E9823B">${svg("bolt", "currentColor", 20, 2)}</span>
-        <span class="s14 lh"><b>Tip:</b> stroom is het goedkoopst ${this._dayWord(P.best.from)} van ${hh(P.best.from)} tot ${hh(P.best.till)}. Zet dan de wasmachine, droger of vaatwasser aan.</span>
+    const tips = this._tips(O, P);
+    const sched = TADO_SCHEDULE.map((b) => `${String(Math.floor(b.from)).padStart(2, "0")}:${b.from % 1 ? "30" : "00"}–${b.to === 24 ? "24:00" : `${String(Math.floor(b.to)).padStart(2, "0")}:${b.to % 1 ? "30" : "00"}`} ${num(b.t, 1)} °C`).join(", ");
+    const tip = `
+      <section class="card">
+        <div class="row between top g10"><div class="col g2"><h2>Tips voor nu</h2><span class="muted s13">Op basis van wat er nu in huis gebeurt</span></div>${tips.length ? `<span class="pill">${tips.length} ${tips.length === 1 ? "tip" : "tips"}</span>` : `<span class="pill ok">${svg("check", "currentColor", 14, 2.4)}Alles zuinig</span>`}</div>
+        ${tips.length ? tips.map((t) => `
+          <div class="tiprow">
+            <span class="mico" style="color:${t.color}">${svg(t.icon, "currentColor", 20, 2)}</span>
+            <div class="col g2 grow"><span class="s15 b">${t.title}</span><span class="soft s13 lh">${t.text}</span>${t.src ? `<span class="muted s11">Bron: ${t.src}</span>` : ""}</div>
+          </div>`).join("") : `<span class="soft s14 lh">Er is nu niets dat beter kan. Foxwise kijkt steeds opnieuw.</span>`}
+        <details class="how light"><summary>Jullie verwarmingsschema</summary>
+          <p>Tado woonkamer, elke dag: ${sched}. Afwezig: minimaal ${num(TADO_AWAY, 1)} °C.</p>
+          <p>De nacht is maar een halve graad lager. Bij een (hybride) warmtepomp is dat goed: Milieu Centraal raadt hooguit 2 graden verlaging aan, omdat de warmtepomp anders 's ochtends hard moet werken of de ketel bijspringt.</p>
+          <p>Verander je het schema in de Tado-app? Laat het Foxwise weten, dan past de app het aan.</p>
+        </details>
       </section>`;
-    }
 
     // 2. Per dag vergeleken met vorig jaar
     const ly = O.ly;
@@ -1319,6 +1390,7 @@ button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .dev{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;min-width:0}.dev span{max-width:100%;overflow-wrap:anywhere;hyphens:manual;line-height:1.25}
 .devico{position:relative;width:46px;height:46px;border-radius:14px;background:#EEF2EA;display:flex;align-items:center;justify-content:center;margin-bottom:4px}.devico .status{position:absolute;top:-3px;right:-3px;width:11px;height:11px}
 @container (max-width:560px){.months{gap:3px}.mcol{flex:1 0 20px}.mcol .num{font-size:10px}.devstrip{gap:4px;padding:12px 6px}.devico{width:40px;height:40px;border-radius:12px}.dev .s13{font-size:12px}}
+.tiprow{display:flex;gap:12px;align-items:flex-start;padding:12px 0;border-top:1px solid var(--line)}.tiprow .mico{margin-top:1px}
 .tipbar{flex-direction:row;align-items:center;gap:12px;padding:14px 18px;background:#FDF5EE;border-color:#F6DCC6}
 .hero .ok-t{color:#9BE08A}.hero .orange-l{color:#F6B07C}.ok-t{color:var(--green)}
 .crow{display:grid;grid-template-columns:42px minmax(0,1fr) auto;column-gap:12px;row-gap:4px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
