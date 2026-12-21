@@ -124,6 +124,10 @@ const fox = (mood = "blij", size = 84) =>
 
 /* Wanneer kwamen de investeringen erbij? Gebruikt voor de vergelijking met vroeger. */
 const INSTALL = { battery: new Date(2026, 7, 25), heatpump: new Date(2026, 9, 26) };
+/* Vergelijking met een gemiddeld huishouden zoals het jouwe (pas aan voor jouw situatie).
+ * Bronnen: Nibud/CBS en Consumentenbond: een stel in een appartement verbruikt ± 2.500 kWh stroom en 900 tot 1.100 m³ gas per jaar.
+ * Voor een ruimer, ouder appartement nemen we de bovenkant. Zo'n huishouden stookt op gas en heeft geen zonnepanelen of batterij. */
+const PEER = { label: "een gemiddeld stel in een ouder appartement", gasYear: 1100, elecYear: 2500, gasBaseDay: 0.4, degreeDaysYear: 2900 };
 const HIST = ["gas", "stroom", "terug", "kosten", "dagen", "gd", "gasprijs", "stroomprijs"]; // foxwise:historie_* in Home Assistant (lange-termijnstatistiek)
 
 const svg = (name, color = "currentColor", size = 22, sw = 1.8) =>
@@ -517,7 +521,17 @@ class FoxwisePanel extends HTMLElement {
     else if (costDiff != null) mood = costDiff <= -0.1 * lyFull ? "blij" : costDiff > 0.1 * lyFull ? "bezorgd" : "neutraal";
     else if (investTotal > 10) mood = "blij";
 
-    return { now, dim, since, days, ly, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, issues };
+    // Gemiddeld stel, bij hetzelfde weer en dezelfde prijzen als nu
+    const peerK = (PEER.gasYear - PEER.gasBaseDay * 365) / PEER.degreeDaysYear;
+    const season = 1 + 0.15 * Math.cos((2 * Math.PI * (now.getMonth() + 0.5)) / 12); // stroom: winter iets meer
+    const peerGasDay = gdNow != null ? PEER.gasBaseDay + peerK * gdNow : null;
+    const peerElecDay = (PEER.elecYear / 365) * season;
+    const netElecDay = elec != null && back != null && days >= 0.5 ? (elec - back) / days : null;
+    // Eerlijk vergelijken: zelfde periode, zelfde weer, zelfde prijzen, alleen stroom en gas (vaste kosten zijn voor iedereen gelijk).
+    const peerCost = peerGasDay != null && gasNow != null && elecNow != null ? (peerGasDay * gasNow + peerElecDay * elecNow) * dim : null;
+    const ourCost = gasDay != null && netElecDay != null && gasNow != null && elecNow != null ? (gasDay * gasNow + netElecDay * elecNow) * dim : null;
+
+    return { now, dim, since, days, ly, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, issues };
   }
 
   _chip(pct, goodWhenDown = true) {
@@ -697,9 +711,37 @@ class FoxwisePanel extends HTMLElement {
           </div>`).join("")}
       </section>`;
 
+    // 1b. Hoe zuinig, vergeleken met een gemiddeld stel
+    let peer = "";
+    if (O.peerCost != null && O.ourCost != null) {
+      const pc = Math.round(((O.ourCost - O.peerCost) / O.peerCost) * 100);
+      const word = pc <= -25 ? "Veel zuiniger" : pc <= -5 ? "Zuiniger" : pc < 5 ? "Gemiddeld" : pc < 25 ? "Iets duurder" : "Duurder";
+      const cls = pc <= -5 ? "ok" : pc < 5 ? "" : "warn";
+      const max = Math.max(O.ourCost, O.peerCost);
+      const bar = (label, v, color, strong) => `
+        <div class="pbar"><span class="s13 ${strong ? "b" : "soft"}">${label}</span>
+          <div class="ptrack"><div style="width:${Math.round((v / max) * 100)}%;background:${color}"></div></div>
+          <span class="num s15 b">${eur(v, 0)}</span></div>`;
+      const gasPct = O.gasDay != null && O.peerGasDay ? Math.round(((O.gasDay - O.peerGasDay) / O.peerGasDay) * 100) : null;
+      peer = `
+      <section class="card">
+        <div class="row between top g10">
+          <div class="col g2"><h2>Hoe zuinig zijn jullie?</h2><span class="muted s13">Stroom en gas per maand, vergeleken met ${PEER.label}. Zelfde weer, zelfde prijzen.</span></div>
+          <span class="pill ${cls}">${svg(pc < 5 ? "down" : "up", "currentColor", 14, 2.4)}${word}</span>
+        </div>
+        ${bar("Jullie", O.ourCost, "#1E7A34", true)}
+        ${bar("Gemiddeld stel", O.peerCost, "#C5D1BE")}
+        <span class="soft s14 lh">${Math.abs(pc) < 5 ? "Jullie zitten ongeveer op het gemiddelde." : pc < 0 ? `Jullie verbruik kost ongeveer <b>${-pc}% minder</b> dan gemiddeld: ± ${eur(O.peerCost - O.ourCost, 0)} per maand.` : `Jullie verbruik kost ongeveer <b>${pc}% meer</b> dan gemiddeld: ± ${eur(O.ourCost - O.peerCost, 0)} per maand.`}
+          ${gasPct != null ? ` Gas: <b>${num(O.gasDay, 1)} m³</b> per dag, gemiddeld is ${num(O.peerGasDay, 1)} m³.` : ""}
+          ${O.netElecDay != null ? ` Stroom: netto <b>${num(O.netElecDay, 1)} kWh</b> per dag, gemiddeld ${num(O.peerElecDay, 1)} kWh. Meer stroom is bij jullie logisch, want je verwarmt er deels mee.` : ""}</span>
+        <span class="muted s12 lh">Gemiddeld stel: ± ${num(PEER.elecYear)} kWh stroom en ${num(PEER.gasYear)} m³ gas per jaar, stookt op gas, zonder zonnepanelen of batterij. Vaste kosten laten we weg: die zijn voor iedereen ongeveer gelijk. Bron: Nibud, CBS en Consumentenbond.</span>
+      </section>`;
+    }
+
     return `
       ${this._head(`${DAYS[O.now.getDay()].charAt(0).toUpperCase() + DAYS[O.now.getDay()].slice(1)} ${O.now.getDate()} ${M}`, "Overzicht", this._livePill())}
       ${verdict}
+      ${peer}
       <div class="grid">
         <div class="col g16">${perDay}${money}</div>
         <div class="col g16">${invest}${tri}${devices}</div>
@@ -1154,6 +1196,9 @@ button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .cexp{grid-column:2/4}
 .cico{width:42px;height:42px;flex:none;border-radius:13px;background:#F1F5EE;display:flex;align-items:center;justify-content:center}
 .endc{align-items:flex-end;text-align:right;flex:none}
+.pbar{display:grid;grid-template-columns:130px minmax(0,1fr) auto;gap:12px;align-items:center}
+.ptrack{height:14px;border-radius:99px;background:#EEF2EA;overflow:hidden}.ptrack>div{height:100%;border-radius:99px}
+@container (max-width:560px){.pbar{grid-template-columns:1fr auto}.pbar .ptrack{grid-column:1/3;grid-row:2}}
 .savebox{display:flex;flex-direction:column;gap:2px;background:#FDF0E6;border-radius:16px;padding:14px}
 .mico{width:30px;height:30px;flex:none;border-radius:9px;background:#F1F5EE;display:flex;align-items:center;justify-content:center}
 .tri{position:relative;height:190px}.trilines{position:absolute;inset:0;width:100%;height:100%}
