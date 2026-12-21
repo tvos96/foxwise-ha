@@ -117,28 +117,10 @@ const ICON = {
   equal: '<path d="M6 9h12M6 15h12"/>',
 };
 
-/* Het vosje dat het oordeel geeft: blij, neutraal of bezorgd. */
-const fox = (mood = "blij", size = 84) => {
-  const eyes = mood === "blij"
-    ? '<path d="M33 53q5-6 10 0M57 53q5-6 10 0" stroke="#254D3A" stroke-width="3" fill="none" stroke-linecap="round"/>'
-    : mood === "bezorgd"
-      ? '<circle cx="38" cy="54" r="3.4" fill="#254D3A"/><circle cx="62" cy="54" r="3.4" fill="#254D3A"/><path d="M31 47l11-4M69 47l-11-4" stroke="#254D3A" stroke-width="2.6" stroke-linecap="round"/>'
-      : '<circle cx="38" cy="53" r="3.4" fill="#254D3A"/><circle cx="62" cy="53" r="3.4" fill="#254D3A"/>';
-  const mouth = mood === "blij"
-    ? '<path d="M44 86q6 5 12 0" stroke="#254D3A" stroke-width="2.6" fill="none" stroke-linecap="round"/>'
-    : mood === "bezorgd"
-      ? '<path d="M45 89q5-4 10 0" stroke="#254D3A" stroke-width="2.6" fill="none" stroke-linecap="round"/>'
-      : '<path d="M45 87h10" stroke="#254D3A" stroke-width="2.6" stroke-linecap="round"/>';
-  const cheeks = mood === "blij" ? '<ellipse cx="29" cy="64" rx="4.5" ry="2.6" fill="#F6B07C" opacity=".9"/><ellipse cx="71" cy="64" rx="4.5" ry="2.6" fill="#F6B07C" opacity=".9"/>' : "";
-  return `<svg class="fox ${mood}" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
-    <path d="M14 46 22 8l26 24z" fill="#E9823B"/><path d="M86 46 78 8 52 32z" fill="#E9823B"/>
-    <path d="M22 38 25 18l13 13z" fill="#254D3A" opacity=".55"/><path d="M78 38 75 18 62 31z" fill="#254D3A" opacity=".55"/>
-    <path d="M12 46Q50 18 88 46L78 74Q50 98 22 74z" fill="#E9823B"/>
-    <path d="M12 46Q30 50 50 82 28 82 19 66z" fill="#FFF7EF"/><path d="M88 46Q70 50 50 82 72 82 81 66z" fill="#FFF7EF"/>
-    ${cheeks}${eyes}
-    <ellipse cx="50" cy="79" rx="5.5" ry="4" fill="#254D3A"/>${mouth}
-  </svg>`;
-};
+/* Het vosje dat het oordeel geeft: blij, neutraal of bezorgd (fox-<stemming>.png, in de stijl van het logo). */
+const FOX_ALT = { blij: "Blij vosje", neutraal: "Rustig vosje", bezorgd: "Bezorgd vosje" };
+const fox = (mood = "blij", size = 84) =>
+  `<img class="fox ${mood}" src="${BASE}fox-${mood}.png" width="${size}" height="${size}" alt="${FOX_ALT[mood] || ""}">`;
 
 /* Wanneer kwamen de investeringen erbij? Gebruikt voor de vergelijking met vroeger. */
 const INSTALL = { battery: new Date(2026, 7, 25), heatpump: new Date(2026, 9, 26) };
@@ -573,7 +555,7 @@ class FoxwisePanel extends HTMLElement {
     else if (O.investTotal > 5) line2 = `Je warmtepomp en batterij schelen je ongeveer <b class="num">${eur(O.investTotal, 0)}</b> deze maand.`;
     const verdict = `
       <section class="card hero verdict">
-        <div class="foxwrap">${fox(O.mood, 92)}</div>
+        <div class="foxwrap">${fox(O.mood, 96)}</div>
         <div class="col g6 grow">
           <span class="pill ${O.mood === "blij" ? "ok" : O.mood === "bezorgd" ? "warn" : ""} on-dark">${O.mood === "blij" ? "Goed bezig" : O.mood === "bezorgd" ? "Let op" : "Normaal"}</span>
           <h2 class="t22">${head}</h2>
@@ -1162,7 +1144,8 @@ button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .sunrow{display:flex;gap:10px;align-items:flex-start;background:#FDF0E6;border-radius:14px;padding:12px;color:var(--text)}.sunrow svg{flex:none}
 .node .tag{font-size:9px;padding:1px 5px}
 .verdict{flex-direction:row;align-items:center;gap:18px;padding:22px}
-.foxwrap{flex:none;width:104px;height:104px;border-radius:28px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center}
+.foxwrap{flex:none;width:112px;height:112px;border-radius:30px;background:#F4F7F1;display:flex;align-items:center;justify-content:center}
+.fox{display:block}
 .fox.blij{animation:bob 3.2s ease-in-out infinite}@keyframes bob{50%{transform:translateY(-3px) rotate(-2deg)}}
 .t22{font-size:22px;font-weight:700;letter-spacing:-.01em;color:#fff}
 .pill.on-dark{align-self:flex-start;background:rgba(255,255,255,.14);color:#fff}.pill.on-dark.ok{background:#41B236;color:#fff}.pill.on-dark.warn{background:#E9823B;color:#fff}
@@ -1177,7 +1160,7 @@ button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .tnode{position:absolute;transform:translate(-50%,0);display:flex;flex-direction:column;align-items:center;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px 12px;min-width:92px}
 .status{width:12px;height:12px;border-radius:50%;flex:none}.status.good{background:var(--leaf);box-shadow:0 0 0 4px #E8F3E3}.status.bad{background:var(--orange);box-shadow:0 0 0 4px #FDF0E6}.status.idle{background:#C5D1BE;box-shadow:0 0 0 4px #EEF2EA}
 .devhead{padding:16px 0 6px}
-@container (max-width:560px){.verdict{flex-direction:column;align-items:flex-start;gap:12px}.foxwrap{width:76px;height:76px;border-radius:22px}.foxwrap svg{width:66px;height:66px}.t22{font-size:20px}}
+@container (max-width:560px){.verdict{flex-direction:column;align-items:flex-start;gap:12px}.foxwrap{width:84px;height:84px;border-radius:24px}.foxwrap .fox{width:72px;height:72px}.t22{font-size:20px}}
 @media (prefers-reduced-motion: reduce){.flow,.live i,.fox{animation:none}}
 `;
 
