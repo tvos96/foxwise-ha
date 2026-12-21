@@ -449,8 +449,11 @@ class FoxwisePanel extends HTMLElement {
     Promise.all([
       this._hass.callWS({ type: "recorder/statistics_during_period", start_time: from.toISOString(), period: "month", statistic_ids: HIST.map((k) => "foxwise:historie_" + k), types: ["mean"] }).catch(() => ({})),
       this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(since.getFullYear(), since.getMonth(), since.getDate()).toISOString(), period: "day", statistic_ids: [E.hpOutside], types: ["mean"] }).catch(() => ({})),
-      this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(Date.now() - 8 * 86400000).toISOString(), period: "day", statistic_ids: [E.hpElec], types: ["change"] }).catch(() => ({})),
+      this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(Date.now() - 8 * 86400000).toISOString(), period: "day", statistic_ids: [E.hpElec, E.actual], types: ["change"] }).catch(() => ({})),
     ]).then(([h, t, e]) => {
+      // Franks werkelijke kosten van de laatste dag: de laatste stap omhoog van de teller.
+      const fa = (e[E.actual] || []).map((r) => r.change).filter((v) => Number.isFinite(v) && v > 0);
+      this._frankLastDay = fa.length ? fa[fa.length - 1] : null;
       const days = (e[E.hpElec] || []).map((r) => r.change).filter((v) => Number.isFinite(v) && v > 0.3);
       this._hpKwhDay = days.length ? days.reduce((a, v) => a + v, 0) / days.length : null;
       const m = new Map();
@@ -491,8 +494,16 @@ class FoxwisePanel extends HTMLElement {
     const gasWithout = k != null && gdNow != null ? base + k * gdNow : null;
     const gasSavePct = gasDay != null && gasWithout && k * gdNow > 0.5 ? Math.round((1 - Math.max(gasDay - base, 0) / (k * gdNow)) * 100) : null;
 
+    // Alle bedragen komen van Frank zelf: dat is wat je straks betaalt.
+    // Frank telt stroom, gas en vaste kosten; je meter in huis ziet de vaste kosten en heffingen niet.
     const costDay = this._n(E.costPerDay);
-    const exp = costDay != null ? costDay * dim : this._n(E.expected); // op koers voor (tempo tot nu toe)
+    const actual = this._n(E.actual);
+    const frankExp = this._n(E.expected); // het bedrag dat Frank vooraf voor deze maand rekent
+    const billDays = actual != null && costDay ? Math.round(actual / costDay) : null;
+    const exp = actual != null && costDay != null && billDays != null
+      ? actual + Math.max(dim - billDays, 0) * costDay // wat je al gebruikt hebt + de rest van de maand in hetzelfde tempo
+      : frankExp;
+    const settle = exp != null && frankExp != null ? exp - frankExp : null; // komt later op je rekening
     const lyFull = ly && ly.kosten != null && ly.dagen ? (ly.kosten / ly.dagen) * dim : null;
     const lyPartial = ly && ly.dagen && ly.dagen < dim - 1;
     const costDiff = exp != null && lyFull != null ? exp - lyFull : null;
@@ -530,8 +541,10 @@ class FoxwisePanel extends HTMLElement {
     // Eerlijk vergelijken: zelfde periode, zelfde weer, zelfde prijzen, alleen stroom en gas (vaste kosten zijn voor iedereen gelijk).
     const peerCost = peerGasDay != null && gasNow != null && elecNow != null ? (peerGasDay * gasNow + peerElecDay * elecNow) * dim : null;
     const ourCost = gasDay != null && netElecDay != null && gasNow != null && elecNow != null ? (gasDay * gasNow + netElecDay * elecNow) * dim : null;
+    // Op je hele rekening: zelfde vaste kosten voor allebei, alleen het verbruik verschilt.
+    const peerBill = peerCost != null && ourCost != null && exp != null ? exp + (peerCost - ourCost) : null;
 
-    return { now, dim, since, days, ly, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, issues };
+    return { now, dim, since, days, ly, actual, frankExp, billDays, settle, peerBill, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, issues };
   }
 
   _chip(pct, goodWhenDown = true) {
@@ -555,17 +568,22 @@ class FoxwisePanel extends HTMLElement {
       neutraal: `${Mc} loopt zoals verwacht`,
       bezorgd: O.issues.some((i) => i !== "gasprijzen") ? "Er is iets aan de hand" : `${Mc} is duurder dan verwacht`,
     }[O.mood];
-    let line = `Je bent op koers voor <b class="num">${eur(O.exp, 0)}</b> deze maand.`;
-    if (O.zonder != null) {
-      line += ` Met je verbruik van vorig jaar en de prijzen van nu was dat <b class="num">${eur(O.zonder, 0)}</b> geweest.`;
-    } else if (O.costDiff != null) {
+    let line = `Je rekening voor ${M} komt waarschijnlijk uit op <b class="num">${eur(O.exp, 0)}</b>.`;
+    if (O.actual != null && O.billDays) line += ` Je hebt in ${O.billDays} dagen voor ${eur(O.actual, 0)} gebruikt. De rest van de maand rekenen we in hetzelfde tempo.`;
+    let settleLine = "";
+    if (O.settle != null) settleLine = O.settle > 10
+      ? `Frank rekent vooraf ${eur(O.frankExp, 0)}. Reken dus op ongeveer <b class="num orange-l">${eur(O.settle, 0)} extra</b> bij de volgende verrekening.`
+      : O.settle < -10
+        ? `Frank rekent vooraf ${eur(O.frankExp, 0)}. Je krijgt dus waarschijnlijk ongeveer <b class="num ok-t">${eur(-O.settle, 0)} terug</b>.`
+        : `Dat is ongeveer wat Frank vooraf rekent (${eur(O.frankExp, 0)}). Geen verrassingen.`;
+    if (O.zonder == null && O.costDiff != null) {
       line += ` Vorig jaar ${M} was dat <b class="num">${eur(O.lyFull, 0)}</b>${O.lyPartial ? " (omgerekend naar een hele maand)" : ""}: `
         + (Math.abs(O.costDiff) < 5 ? "ongeveer even veel." : O.costDiff < 0 ? `<b class="num ok-t">${eur(-O.costDiff, 0)} minder</b>.` : `<b class="num orange-l">${eur(O.costDiff, 0)} meer</b>.`);
     }
     let line2 = "";
     if (O.issues.some((i) => i !== "gasprijzen")) line2 = `Foxwise krijgt geen gegevens van: ${O.issues.join(", ")}. Kijk bij Je apparaten hieronder.`;
-    else if (O.save != null && O.ly) line2 = (O.save > 5 ? `Je bespaart dus ongeveer <b class="num ok-t">${eur(O.save, 0)}</b>. ` : O.save < -5 ? `Je betaalt dus ongeveer <b class="num orange-l">${eur(-O.save, 0)}</b> meer. ` : "")
-      + `Vorig jaar ${M} betaalde je ${eur(O.lyFull, 0)}, maar toen kostte gas ${eur(O.ly.gasprijs)} per m³. Nu is dat ${eur(O.gasNow)}.`;
+    else if (O.save != null && O.ly) line2 = `Zonder warmtepomp en batterij was dat <b class="num">${eur(O.zonder, 0)}</b> geweest: je verbruik van vorig jaar, met de prijzen van nu. `
+      + (O.save > 5 ? `Je investeringen schelen dus ongeveer <b class="num ok-t">${eur(O.save, 0)}</b>.` : O.save < -5 ? `Je betaalt nu ongeveer <b class="num orange-l">${eur(-O.save, 0)}</b> meer.` : "Dat scheelt nu nog weinig.");
     else if (O.investTotal > 5) line2 = `Je warmtepomp en batterij schelen je ongeveer <b class="num">${eur(O.investTotal, 0)}</b> deze maand.`;
     const verdict = `
       <section class="card hero verdict">
@@ -574,6 +592,7 @@ class FoxwisePanel extends HTMLElement {
           <span class="pill ${O.mood === "blij" ? "ok" : O.mood === "bezorgd" ? "warn" : ""} on-dark">${O.mood === "blij" ? "Goed bezig" : O.mood === "bezorgd" ? "Let op" : "Normaal"}</span>
           <h2 class="t22">${head}</h2>
           <span class="s15 lh soft">${line}</span>
+          ${settleLine ? `<span class="s15 lh soft">${settleLine}</span>` : ""}
           ${line2 ? `<span class="s14 lh soft">${line2}</span>` : ""}
         </div>
       </section>`;
@@ -613,24 +632,23 @@ class FoxwisePanel extends HTMLElement {
       </section>` : "";
 
     // 3. Waar het geld heen gaat
-    const eC = this._n(E.elecCostMonth), gC = this._n(E.gasCostMonth), bE = this._n(E.backEurMonth);
-    const fixedMonth = [E.fixSupply, E.fixGrid, E.fixTaxCut].reduce((a, id) => a + (this._n(id) || 0), 0);
-    const fixedPart = (fixedMonth / O.dim) * O.days;
+    // Franks eigen cijfers van gisteren, zodat het optelt tot wat Frank per dag rekent.
+    const yE = this._n(E.yElecCost), yG = this._n(E.yGasCost), yB = this._n(E.yBack) || 0, yT = this._frankLastDay;
+    const yRest = yT != null && yE != null && yG != null ? yT - yE - yG + yB : null;
     const parts = [
-      { icon: "flame", name: "Gas", v: gC, c: "#E9823B" },
-      { icon: "plug", name: "Stroom", v: eC, c: "#41B236" },
-      { icon: "home2", name: "Vaste kosten", v: fixedPart, c: "#9DBBA8" },
+      { icon: "plug", name: "Stroom", v: yE, c: "#41B236", note: "" },
+      { icon: "flame", name: "Gas", v: yG, c: "#E9823B", note: "" },
+      { icon: "home2", name: "Vaste kosten en heffingen", v: yRest != null && yRest > 0.05 ? yRest : null, c: "#9DBBA8" },
     ].filter((p) => p.v != null && p.v > 0);
     const sum = parts.reduce((a, p) => a + p.v, 0);
     const big = parts.slice().sort((a, b) => b.v - a.v)[0];
-    const money = sum > 0 ? `
+    const money = sum > 0 && yT != null ? `
       <section class="card">
-        <div class="col g2"><h2>Waar je geld heen gaat</h2><span class="muted s13">Deze maand tot nu toe</span></div>
+        <div class="col g2"><h2>Waar je geld heen gaat</h2><span class="muted s13">Gisteren, volgens Frank: <b class="num">${eur(yT)}</b> in totaal</span></div>
         <div class="stack tall">${parts.map((p) => `<div style="flex:${Math.round(p.v * 100)} 1 0;background:${p.c}"></div>`).join("")}</div>
         ${parts.map((p) => `<div class="row g10 s14"><span class="mico" style="color:${p.c}">${svg(p.icon, "currentColor", 18, 2)}</span><span class="grow soft">${p.name}</span><span class="muted s12">${Math.round((p.v / sum) * 100)}%</span><span class="num b">${eur(p.v)}</span></div>`).join("")}
-        ${fixedPart < 0 ? `<div class="row g10 s14"><span class="mico" style="color:#5F7367">${svg("home2", "currentColor", 18, 2)}</span><span class="grow soft">Vaste kosten, min je belastingkorting</span><span class="num b ok-t">− ${eur(-fixedPart)}</span></div>` : ""}
-        ${bE ? `<div class="row g10 s14"><span class="mico" style="color:#1E7A34">${svg("sun", "currentColor", 18, 2)}</span><span class="grow soft">Terug van je zonnepanelen</span><span class="num b ok-t">− ${eur(bE)}</span></div>` : ""}
-        <span class="soft s13 lh sep">${big ? `${big.name} is je grootste kostenpost (${Math.round((big.v / sum) * 100)}%).` : ""} ${big && big.name === "Gas" ? "In de winter is dat normaal, ook met een warmtepomp: de ketel springt bij als het koud is en zorgt voor warm water." : ""}</span>
+        ${yB ? `<div class="row g10 s14"><span class="mico" style="color:#1E7A34">${svg("sun", "currentColor", 18, 2)}</span><span class="grow soft">Terug van je zonnepanelen</span><span class="num b ok-t">− ${eur(yB)}</span></div>` : ""}
+        <span class="soft s13 lh sep">${big ? `${big.name} ${big.name.includes(" en ") ? "waren" : "was"} je grootste post (${Math.round((big.v / sum) * 100)}%).` : ""} Vaste kosten en heffingen betaal je elke dag, ook als je niets verbruikt. Je meter in huis ziet die niet, Frank wel. Daarom rekent Foxwise met de bedragen van Frank.</span>
       </section>` : "";
 
     // 4. Wat de investeringen opleveren
@@ -713,11 +731,11 @@ class FoxwisePanel extends HTMLElement {
 
     // 1b. Hoe zuinig, vergeleken met een gemiddeld stel
     let peer = "";
-    if (O.peerCost != null && O.ourCost != null) {
-      const pc = Math.round(((O.ourCost - O.peerCost) / O.peerCost) * 100);
+    if (O.peerBill != null && O.exp != null) {
+      const pc = Math.round(((O.exp - O.peerBill) / O.peerBill) * 100);
       const word = pc <= -25 ? "Veel zuiniger" : pc <= -5 ? "Zuiniger" : pc < 5 ? "Gemiddeld" : pc < 25 ? "Iets duurder" : "Duurder";
       const cls = pc <= -5 ? "ok" : pc < 5 ? "" : "warn";
-      const max = Math.max(O.ourCost, O.peerCost);
+      const max = Math.max(O.exp, O.peerBill);
       const bar = (label, v, color, strong) => `
         <div class="pbar"><span class="s13 ${strong ? "b" : "soft"}">${label}</span>
           <div class="ptrack"><div style="width:${Math.round((v / max) * 100)}%;background:${color}"></div></div>
@@ -726,15 +744,15 @@ class FoxwisePanel extends HTMLElement {
       peer = `
       <section class="card">
         <div class="row between top g10">
-          <div class="col g2"><h2>Hoe zuinig zijn jullie?</h2><span class="muted s13">Stroom en gas per maand, vergeleken met ${PEER.label}. Zelfde weer, zelfde prijzen.</span></div>
+          <div class="col g2"><h2>Hoe zuinig zijn jullie?</h2><span class="muted s13">Je rekening voor ${M}, vergeleken met ${PEER.label}. Zelfde weer, zelfde prijzen.</span></div>
           <span class="pill ${cls}">${svg(pc < 5 ? "down" : "up", "currentColor", 14, 2.4)}${word}</span>
         </div>
-        ${bar("Jullie", O.ourCost, "#1E7A34", true)}
-        ${bar("Gemiddeld stel", O.peerCost, "#C5D1BE")}
-        <span class="soft s14 lh">${Math.abs(pc) < 5 ? "Jullie zitten ongeveer op het gemiddelde." : pc < 0 ? `Jullie verbruik kost ongeveer <b>${-pc}% minder</b> dan gemiddeld: ± ${eur(O.peerCost - O.ourCost, 0)} per maand.` : `Jullie verbruik kost ongeveer <b>${pc}% meer</b> dan gemiddeld: ± ${eur(O.ourCost - O.peerCost, 0)} per maand.`}
+        ${bar("Jullie", O.exp, "#1E7A34", true)}
+        ${bar("Gemiddeld stel", O.peerBill, "#C5D1BE")}
+        <span class="soft s14 lh">${Math.abs(pc) < 5 ? "Jullie zitten ongeveer op het gemiddelde." : pc < 0 ? `Jullie zijn ongeveer <b>${eur(O.peerBill - O.exp, 0)} per maand</b> goedkoper uit dan gemiddeld.` : `Jullie betalen ongeveer <b>${eur(O.exp - O.peerBill, 0)} per maand</b> meer dan gemiddeld.`}
           ${gasPct != null ? ` Gas: <b>${num(O.gasDay, 1)} m³</b> per dag, gemiddeld is ${num(O.peerGasDay, 1)} m³.` : ""}
           ${O.netElecDay != null ? ` Stroom: netto <b>${num(O.netElecDay, 1)} kWh</b> per dag, gemiddeld ${num(O.peerElecDay, 1)} kWh. Meer stroom is bij jullie logisch, want je verwarmt er deels mee.` : ""}</span>
-        <span class="muted s12 lh">Gemiddeld stel: ± ${num(PEER.elecYear)} kWh stroom en ${num(PEER.gasYear)} m³ gas per jaar, stookt op gas, zonder zonnepanelen of batterij. Vaste kosten laten we weg: die zijn voor iedereen ongeveer gelijk. Bron: Nibud, CBS en Consumentenbond.</span>
+        <span class="muted s12 lh">Gemiddeld stel: ± ${num(PEER.elecYear)} kWh stroom en ${num(PEER.gasYear)} m³ gas per jaar, stookt op gas, zonder zonnepanelen of batterij. Jullie bedrag is je rekening van hierboven. Bij het gemiddelde stel tellen we dezelfde vaste kosten mee, zodat alleen het verbruik verschilt. Het verbruik per dag komt van je meter in huis. Bron: Nibud, CBS en Consumentenbond.</span>
       </section>`;
     }
 
@@ -846,8 +864,9 @@ class FoxwisePanel extends HTMLElement {
     const d = new Date();
     const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
     const act = this._n(E.actual);
-    const frankExp = this._n(E.expected);
-    const exp = this._n(E.costPerDay) != null ? this._n(E.costPerDay) * dim : frankExp; // op koers voor
+    const OO = this._over();
+    const frankExp = OO.frankExp;
+    const exp = OO.exp; // zelfde berekening als op het Overzicht
     const last = this._n(E.lastInvoice), year = this._n(E.perYear), adv = this._n(E.advance);
     const perDay = this._n(E.costPerDay), perDayExp = this._n(E.costPerDayExp);
     const pct = exp ? Math.min(100, Math.round(((act || 0) / exp) * 100)) : 0;
@@ -864,8 +883,9 @@ class FoxwisePanel extends HTMLElement {
           ? `Je verbruikt meer dan Frank verwachtte: ${eur(perDay)} per dag in plaats van ${eur(perDayExp)}.`
           : `Je verbruikt minder dan Frank verwachtte: ${eur(perDay)} per dag in plaats van ${eur(perDayExp)}.`;
     }
-    const warn = adv != null && exp != null && exp - adv > 20
-      ? `<div class="note warn">${svg("warn", "#B4561A", 18, 2)}<span>Je voorschot (${eur(adv)}) is ${eur(exp - adv, 0)} lager dan wat Frank deze maand verwacht. Verhoog je voorschot in de Frank-app om een grote naheffing te voorkomen.</span></div>`
+    // Frank rekent elke maand vooraf wat hij verwacht, en verrekent het verschil met je werkelijke kosten op de volgende factuur.
+    const warn = frankExp != null && exp != null && exp - frankExp > 20
+      ? `<div class="note warn">${svg("warn", "#B4561A", 18, 2)}<span>Frank rekende vooraf ${eur(frankExp, 0)}, maar je zit op ± ${eur(exp, 0)}. Het verschil, ± ${eur(exp - frankExp, 0)}, komt op je volgende factuur. Zet dat geld vast apart.</span></div>`
       : "";
 
     // Met en zonder
@@ -902,7 +922,7 @@ class FoxwisePanel extends HTMLElement {
       <div class="grid">
         <div class="col g16">
           <section class="card">
-            <div class="col g2"><span class="muted s13">Op koers voor deze maand</span><span class="num big">${eur(exp)}</span>${frankExp != null && Math.abs(frankExp - exp) > 5 ? `<span class="muted s12">Frank schat zelf ${eur(frankExp, 0)}. Foxwise rekent met je tempo tot nu toe.</span>` : ""}</div>
+            <div class="col g2"><span class="muted s13">Je rekening voor deze maand</span><span class="num big">${eur(exp)}</span>${OO.actual != null && OO.billDays ? `<span class="muted s12">${eur(OO.actual)} in ${OO.billDays} dagen, plus de rest van de maand in hetzelfde tempo.</span>` : ""}${frankExp != null && Math.abs(frankExp - exp) > 10 ? `<span class="muted s12">Frank rekent vooraf ${eur(frankExp, 0)}. ${exp > frankExp ? `Reken op ± ${eur(exp - frankExp, 0)} extra bij de verrekening.` : `Je krijgt ± ${eur(frankExp - exp, 0)} terug bij de verrekening.`}</span>` : ""}</div>
             <div class="col g6">
               <div class="meter thick"><div style="width:${pct}%;background:var(--text)"></div></div>
               <div class="row between muted s12"><span class="num">${eur(act)} tot nu toe</span><span>${d.getDate()} van ${dim} dagen</span></div>
@@ -910,7 +930,7 @@ class FoxwisePanel extends HTMLElement {
             <div class="three">
               <div class="col g2"><span class="muted s11">Vorige maand</span><span class="num s15 b">${eur(last)}</span></div>
               <div class="col g2"><span class="muted s11">Per jaar</span><span class="num s15 b">± ${eur(year, 0)}</span></div>
-              <div class="col g2"><span class="muted s11">Voorschot</span><span class="num s15 b" style="color:${warn ? "var(--orange-t)" : "var(--text)"}">${eur(adv)}</span></div>
+              <div class="col g2"><span class="muted s11">Vooraf deze maand</span><span class="num s15 b" style="color:${warn ? "var(--orange-t)" : "var(--text)"}">${eur(frankExp)}</span></div>
             </div>
             ${warn}
           </section>
