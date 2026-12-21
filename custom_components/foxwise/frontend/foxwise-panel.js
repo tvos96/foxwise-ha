@@ -14,6 +14,7 @@ const E = {
   hpRoom: "sensor.zolder_flint_p40_heat_pump_huidige_kamertemperatuur",
   hpOutside: "sensor.zolder_flint_p40_heat_pump_buitentemperatuur",
   hpCop: "sensor.warmtepomp_rendement",
+  hpElec: "sensor.zolder_flint_p40_heat_pump_elektrisch_verbruik", // totaal kWh sinds installatie
   price: "sensor.frank_energie_stroomprijzen_huidige_elektriciteitsprijs_all_in_2",
   pIn: "sensor.frank_energie_stroomprijzen_huidige_elektriciteit_inkoopprijs_btw_2",
   pTax: "sensor.frank_energie_stroomprijzen_huidige_elektriciteit_energiebelasting_incl_btw_2",
@@ -105,7 +106,43 @@ const ICON = {
   moon: '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>',
   snow: '<path d="M12 3v18M4.2 7.5l15.6 9M4.2 16.5l15.6-9"/>',
   leaf: '<path d="M11 20A7 7 0 0 1 4 13c0-6 6-9 16-9 0 10-3 16-9 16z"/><path d="M4 20c3-5 7-8 12-10"/>',
+  flame: '<path d="M12 22c4 0 7-2.8 7-7 0-4-3-6.5-4.5-9.5C13.8 7.5 13 9 11.5 9.5 11.5 6.5 10 4 8 2.5 8 8 5 10 5 15c0 4.2 3 7 7 7z"/><path d="M12 22c-1.7 0-3-1.3-3-3.2 0-2 1.6-3 3-4.8 1.4 1.8 3 2.8 3 4.8 0 1.9-1.3 3.2-3 3.2z"/>',
+  plug: '<path d="M9 2v5M15 2v5M6 7h12v4a6 6 0 0 1-12 0zM12 17v5"/>',
+  meter: '<rect x="4" y="3" width="16" height="18" rx="2"/><rect x="7" y="6" width="10" height="5" rx="1"/><path d="M8 15h.01M12 15h.01M16 15h.01M8 18h8"/>',
+  thermo: '<path d="M14 14.8V5a2 2 0 0 0-4 0v9.8a4 4 0 1 0 4 0z"/><path d="M12 9v7"/>',
+  home2: '<path d="M3 11 12 4l9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/>',
+  down: '<path d="M12 5v14M6 13l6 6 6-6"/>',
+  up: '<path d="M12 19V5M6 11l6-6 6 6"/>',
+  check: '<path d="M5 12.5 10 17l9-10"/>',
+  equal: '<path d="M6 9h12M6 15h12"/>',
 };
+
+/* Het vosje dat het oordeel geeft: blij, neutraal of bezorgd. */
+const fox = (mood = "blij", size = 84) => {
+  const eyes = mood === "blij"
+    ? '<path d="M33 53q5-6 10 0M57 53q5-6 10 0" stroke="#254D3A" stroke-width="3" fill="none" stroke-linecap="round"/>'
+    : mood === "bezorgd"
+      ? '<circle cx="38" cy="54" r="3.4" fill="#254D3A"/><circle cx="62" cy="54" r="3.4" fill="#254D3A"/><path d="M31 47l11-4M69 47l-11-4" stroke="#254D3A" stroke-width="2.6" stroke-linecap="round"/>'
+      : '<circle cx="38" cy="53" r="3.4" fill="#254D3A"/><circle cx="62" cy="53" r="3.4" fill="#254D3A"/>';
+  const mouth = mood === "blij"
+    ? '<path d="M44 86q6 5 12 0" stroke="#254D3A" stroke-width="2.6" fill="none" stroke-linecap="round"/>'
+    : mood === "bezorgd"
+      ? '<path d="M45 89q5-4 10 0" stroke="#254D3A" stroke-width="2.6" fill="none" stroke-linecap="round"/>'
+      : '<path d="M45 87h10" stroke="#254D3A" stroke-width="2.6" stroke-linecap="round"/>';
+  const cheeks = mood === "blij" ? '<ellipse cx="29" cy="64" rx="4.5" ry="2.6" fill="#F6B07C" opacity=".9"/><ellipse cx="71" cy="64" rx="4.5" ry="2.6" fill="#F6B07C" opacity=".9"/>' : "";
+  return `<svg class="fox ${mood}" width="${size}" height="${size}" viewBox="0 0 100 100" aria-hidden="true">
+    <path d="M14 46 22 8l26 24z" fill="#E9823B"/><path d="M86 46 78 8 52 32z" fill="#E9823B"/>
+    <path d="M22 38 25 18l13 13z" fill="#254D3A" opacity=".55"/><path d="M78 38 75 18 62 31z" fill="#254D3A" opacity=".55"/>
+    <path d="M12 46Q50 18 88 46L78 74Q50 98 22 74z" fill="#E9823B"/>
+    <path d="M12 46Q30 50 50 82 28 82 19 66z" fill="#FFF7EF"/><path d="M88 46Q70 50 50 82 72 82 81 66z" fill="#FFF7EF"/>
+    ${cheeks}${eyes}
+    <ellipse cx="50" cy="79" rx="5.5" ry="4" fill="#254D3A"/>${mouth}
+  </svg>`;
+};
+
+/* Wanneer kwamen de investeringen erbij? Gebruikt voor de vergelijking met vroeger. */
+const INSTALL = { battery: new Date(2026, 7, 25), heatpump: new Date(2026, 9, 26) };
+const HIST = ["gas", "stroom", "terug", "kosten", "dagen", "gd", "gasprijs", "stroomprijs"]; // foxwise:historie_* in Home Assistant (lange-termijnstatistiek)
 
 const svg = (name, color = "currentColor", size = 22, sw = 1.8) =>
   `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`;
@@ -120,7 +157,7 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&l
 class FoxwisePanel extends HTMLElement {
   constructor() {
     super();
-    this._tab = "nu";
+    this._tab = "overzicht";
     this._priceKind = "stroom";
     this._sig = "";
   }
@@ -416,6 +453,277 @@ class FoxwisePanel extends HTMLElement {
     </div>`;
   }
 
+  /* ---------- overzicht ---------- */
+
+  _loadHist() {
+    if (!this._hass || this._histLoading || (this._histAt && Date.now() - this._histAt < 30 * 60000)) return;
+    this._histLoading = true;
+    const since = this._since();
+    const from = new Date(); from.setFullYear(from.getFullYear() - 2);
+    Promise.all([
+      this._hass.callWS({ type: "recorder/statistics_during_period", start_time: from.toISOString(), period: "month", statistic_ids: HIST.map((k) => "foxwise:historie_" + k), types: ["mean"] }).catch(() => ({})),
+      this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(since.getFullYear(), since.getMonth(), since.getDate()).toISOString(), period: "day", statistic_ids: [E.hpOutside], types: ["mean"] }).catch(() => ({})),
+      this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(Date.now() - 8 * 86400000).toISOString(), period: "day", statistic_ids: [E.hpElec], types: ["change"] }).catch(() => ({})),
+    ]).then(([h, t, e]) => {
+      const days = (e[E.hpElec] || []).map((r) => r.change).filter((v) => Number.isFinite(v) && v > 0.3);
+      this._hpKwhDay = days.length ? days.reduce((a, v) => a + v, 0) / days.length : null;
+      const m = new Map();
+      HIST.forEach((k) => (h["foxwise:historie_" + k] || []).forEach((r) => {
+        const d = new Date(r.start); const key = `${d.getFullYear()}-${d.getMonth()}`;
+        const row = m.get(key) || { d }; row[k] = r.mean; m.set(key, row);
+      }));
+      this._hist = m;
+      this._temps = (t[E.hpOutside] || []).map((r) => r.mean).filter((v) => Number.isFinite(v));
+    }).finally(() => { this._histLoading = false; this._histAt = Date.now(); this._queue(true); });
+  }
+
+  _since() {
+    const d = new Date();
+    return this._monthStart(E.gasMonth) || new Date(d.getFullYear(), d.getMonth(), 1);
+  }
+
+  _over() {
+    const now = new Date();
+    const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+    const since = this._since();
+    const days = Math.max((now - since) / 86400000, 0.01);
+    const H = this._hist || new Map();
+    const ly = H.get(`${now.getFullYear() - 1}-${now.getMonth()}`);
+
+    // Gasmodel van vóór de warmtepomp: vaste hoeveelheid per dag (warm water, koken) + deel per graaddag.
+    const rows = [...H.values()].filter((r) => r.dagen && r.gas != null && r.gd != null && r.d < INSTALL.heatpump);
+    const summer = rows.filter((r) => r.gd < 1.6);
+    const base = summer.length ? summer.reduce((a, r) => a + r.gas / r.dagen, 0) / summer.length : 0.4;
+    const winter = rows.filter((r) => r.gd >= 7);
+    const k = winter.length ? winter.reduce((a, r) => a + (r.gas - base * r.dagen), 0) / winter.reduce((a, r) => a + r.gd * r.dagen, 0) : null;
+
+    const temps = this._temps || [];
+    const gdNow = temps.length ? temps.reduce((a, t) => a + Math.max(0, 18 - t), 0) / temps.length : null;
+    const tNow = temps.length ? temps.reduce((a, t) => a + t, 0) / temps.length : null;
+    const gas = this._n(E.gasMonth), elec = this._n(E.elecMonth), back = this._n(E.backMonth);
+    const gasDay = gas != null && days >= 0.5 ? gas / days : null;
+    const gasWithout = k != null && gdNow != null ? base + k * gdNow : null;
+    const gasSavePct = gasDay != null && gasWithout && k * gdNow > 0.5 ? Math.round((1 - Math.max(gasDay - base, 0) / (k * gdNow)) * 100) : null;
+
+    const costDay = this._n(E.costPerDay);
+    const exp = costDay != null ? costDay * dim : this._n(E.expected); // op koers voor (tempo tot nu toe)
+    const lyFull = ly && ly.kosten != null && ly.dagen ? (ly.kosten / ly.dagen) * dim : null;
+    const lyPartial = ly && ly.dagen && ly.dagen < dim - 1;
+    const costDiff = exp != null && lyFull != null ? exp - lyFull : null;
+    // Zonder investeringen: je verbruik van vorig jaar, maar met de prijzen van nu.
+    const gasNow = this._n(E.gasLast), P = this._prices();
+    const elecNow = P ? P.avg : this._n(E.price);
+    const zonder = lyFull != null && ly.gasprijs && gasNow != null
+      ? lyFull + (ly.gas / ly.dagen) * dim * (gasNow - ly.gasprijs) + (ly.stroomprijs && elecNow != null ? (ly.stroom / ly.dagen) * dim * (elecNow - ly.stroomprijs) : 0)
+      : null;
+    const save = zonder != null && exp != null ? zonder - exp : null;
+
+    const hpM = this._n(E.hpSavedMonth), batM = this._n(E.batSavedMonth), trade = this._n(E.batTrade);
+    const proj = (v) => (v == null ? null : (v / days) * dim);
+    const batV = batM == null && trade == null ? null : proj(batM || 0) + (trade || 0);
+    const hpV = save != null ? save - (batV || 0) : proj(hpM);
+    const invest = [
+      { id: "hp", icon: "hp", name: "Warmtepomp", v: hpV, note: gasSavePct != null ? `${gasSavePct}% minder gas voor verwarming, gecorrigeerd voor het weer` : "Minder gas, meer stroom" },
+      { id: "bat", icon: "battery", name: "Thuisbatterij", v: batV, note: "Laadt op goedkope uren en levert aan je huis als stroom duur is" },
+    ];
+    const investTotal = save != null ? save : invest.reduce((a, i) => a + (i.v || 0), 0);
+
+    const issues = this._freshness();
+    let mood = "neutraal";
+    if (issues.some((i) => i !== "gasprijzen")) mood = "bezorgd";
+    else if (save != null) mood = save >= 0.1 * zonder ? "blij" : save < -0.05 * zonder ? "bezorgd" : "neutraal";
+    else if (costDiff != null) mood = costDiff <= -0.1 * lyFull ? "blij" : costDiff > 0.1 * lyFull ? "bezorgd" : "neutraal";
+    else if (investTotal > 10) mood = "blij";
+
+    return { now, dim, since, days, ly, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, issues };
+  }
+
+  _chip(pct, goodWhenDown = true) {
+    if (pct == null) return "";
+    const a = Math.abs(pct);
+    const word = a < 5 ? "Gelijk" : pct < 0 ? (a >= 25 ? "Veel minder" : "Minder") : (a >= 25 ? "Veel meer" : "Iets meer");
+    const good = a < 5 ? null : (pct < 0) === goodWhenDown;
+    const cls = good == null ? "" : good ? "ok" : "warn";
+    return `<span class="pill ${cls}">${svg(a < 5 ? "equal" : pct < 0 ? "down" : "up", "currentColor", 14, 2.4)}${word}</span>`;
+  }
+
+  _viewOverzicht() {
+    this._loadHist();
+    const O = this._over();
+    const M = MONTHS[O.now.getMonth()];
+    const Mc = M.charAt(0).toUpperCase() + M.slice(1);
+
+    // 1. Oordeel van het vosje
+    const head = {
+      blij: `${Mc} gaat goed`,
+      neutraal: `${Mc} loopt zoals verwacht`,
+      bezorgd: O.issues.some((i) => i !== "gasprijzen") ? "Er is iets aan de hand" : `${Mc} is duurder dan verwacht`,
+    }[O.mood];
+    let line = `Je bent op koers voor <b class="num">${eur(O.exp, 0)}</b> deze maand.`;
+    if (O.zonder != null) {
+      line += ` Met je verbruik van vorig jaar en de prijzen van nu was dat <b class="num">${eur(O.zonder, 0)}</b> geweest.`;
+    } else if (O.costDiff != null) {
+      line += ` Vorig jaar ${M} was dat <b class="num">${eur(O.lyFull, 0)}</b>${O.lyPartial ? " (omgerekend naar een hele maand)" : ""}: `
+        + (Math.abs(O.costDiff) < 5 ? "ongeveer even veel." : O.costDiff < 0 ? `<b class="num ok-t">${eur(-O.costDiff, 0)} minder</b>.` : `<b class="num orange-l">${eur(O.costDiff, 0)} meer</b>.`);
+    }
+    let line2 = "";
+    if (O.issues.some((i) => i !== "gasprijzen")) line2 = `Foxwise krijgt geen gegevens van: ${O.issues.join(", ")}. Kijk bij Je apparaten hieronder.`;
+    else if (O.save != null && O.ly) line2 = (O.save > 5 ? `Je bespaart dus ongeveer <b class="num ok-t">${eur(O.save, 0)}</b>. ` : O.save < -5 ? `Je betaalt dus ongeveer <b class="num orange-l">${eur(-O.save, 0)}</b> meer. ` : "")
+      + `Vorig jaar ${M} betaalde je ${eur(O.lyFull, 0)}, maar toen kostte gas ${eur(O.ly.gasprijs)} per m³. Nu is dat ${eur(O.gasNow)}.`;
+    else if (O.investTotal > 5) line2 = `Je warmtepomp en batterij schelen je ongeveer <b class="num">${eur(O.investTotal, 0)}</b> deze maand.`;
+    const verdict = `
+      <section class="card hero verdict">
+        <div class="foxwrap">${fox(O.mood, 92)}</div>
+        <div class="col g6 grow">
+          <span class="pill ${O.mood === "blij" ? "ok" : O.mood === "bezorgd" ? "warn" : ""} on-dark">${O.mood === "blij" ? "Goed bezig" : O.mood === "bezorgd" ? "Let op" : "Normaal"}</span>
+          <h2 class="t22">${head}</h2>
+          <span class="s15 lh soft">${line}</span>
+          ${line2 ? `<span class="s14 lh soft">${line2}</span>` : ""}
+        </div>
+      </section>`;
+
+    // 2. Per dag vergeleken met vorig jaar
+    const ly = O.ly;
+    const per = (v) => (ly && ly.dagen && v != null ? v / ly.dagen : null);
+    const pct = (a, b) => (a != null && b ? Math.round(((a - b) / b) * 100) : null);
+    const elecDay = O.elec != null && O.days >= 0.5 ? O.elec / O.days : null;
+    const costDay = O.costDay;
+    const cmpRow = (icon, color, title, val, unit, lyv, chip, expl) => `
+      <div class="crow">
+        <div class="cico" style="color:${color}">${svg(icon, "currentColor", 22, 1.9)}</div>
+        <span class="s15 b">${title}</span>
+        <div class="col g4 endc">
+          <span class="num s17 b">${val}<span class="muted s12"> ${unit}</span></span>
+          <span class="muted s11 num">vorig jaar ${lyv}</span>
+          ${chip}
+        </div>
+        <span class="cexp muted s12 lh">${expl}</span>
+      </div>`;
+    const gasLy = per(ly && ly.gas), elecLy = per(ly && ly.stroom), costLy = per(ly && ly.kosten);
+    const weather = O.tNow != null && ly && ly.gd != null
+      ? ` Het was ${Math.abs(O.gdNow - ly.gd) < 1 ? "ongeveer even koud" : O.gdNow < ly.gd ? "zachter" : "kouder"} dan vorig jaar (gemiddeld ${num(O.tNow, 1)} °C).`
+      : "";
+    const perDay = ly ? `
+      <section class="card">
+        <div class="col g2"><h2>Per dag, vergeleken met ${M} vorig jaar</h2><span class="muted s13">Deze maand gemeten sinds ${O.since.getDate()} ${MONTHS[O.since.getMonth()]}. Vorig jaar: je oude rekening van ANWB.</span></div>
+        ${cmpRow("flame", "#E9823B", "Gas", num(O.gasDay, 1), "m³", `${num(gasLy, 1)} m³`, this._chip(pct(O.gasDay, gasLy)),
+          (O.gasSavePct != null ? `Je warmtepomp neemt het meeste stookwerk over: <b>${O.gasSavePct}% minder gas</b> voor verwarming, gecorrigeerd voor het weer.` : "Je warmtepomp neemt stookwerk over van de ketel.") + weather)}
+        ${cmpRow("plug", "#1E7A34", "Stroom van het net", num(elecDay, 1), "kWh", `${num(elecLy, 1)} kWh`, `<span class="pill">${svg("check", "currentColor", 14, 2.4)}Verwacht</span>`,
+          "Meer dan vorig jaar, en dat hoort zo: je warmtepomp verwarmt op stroom en je batterij laadt op goedkope uren.")}
+        ${cmpRow("euro", "#254D3A", "Kosten", eur(costDay), "", eur(costLy), this._chip(pct(costDay, costLy)),
+          "Alles bij elkaar: stroom, gas, vaste kosten en wat je terugkrijgt.")}
+        ${ly.gasprijs && O.gasNow != null ? cmpRow("flame", "#B4561A", "Gasprijs", eur(O.gasNow), "per m³", eur(ly.gasprijs), this._chip(pct(O.gasNow, ly.gasprijs)),
+          "Daarom zie je de besparing niet meteen terug op je rekening: gas is flink duurder geworden.") : ""}
+      </section>` : "";
+
+    // 3. Waar het geld heen gaat
+    const eC = this._n(E.elecCostMonth), gC = this._n(E.gasCostMonth), bE = this._n(E.backEurMonth);
+    const fixedMonth = [E.fixSupply, E.fixGrid, E.fixTaxCut].reduce((a, id) => a + (this._n(id) || 0), 0);
+    const fixedPart = (fixedMonth / O.dim) * O.days;
+    const parts = [
+      { icon: "flame", name: "Gas", v: gC, c: "#E9823B" },
+      { icon: "plug", name: "Stroom", v: eC, c: "#41B236" },
+      { icon: "home2", name: "Vaste kosten", v: fixedPart, c: "#9DBBA8" },
+    ].filter((p) => p.v != null && p.v > 0);
+    const sum = parts.reduce((a, p) => a + p.v, 0);
+    const big = parts.slice().sort((a, b) => b.v - a.v)[0];
+    const money = sum > 0 ? `
+      <section class="card">
+        <div class="col g2"><h2>Waar je geld heen gaat</h2><span class="muted s13">Deze maand tot nu toe</span></div>
+        <div class="stack tall">${parts.map((p) => `<div style="flex:${Math.round(p.v * 100)} 1 0;background:${p.c}"></div>`).join("")}</div>
+        ${parts.map((p) => `<div class="row g10 s14"><span class="mico" style="color:${p.c}">${svg(p.icon, "currentColor", 18, 2)}</span><span class="grow soft">${p.name}</span><span class="muted s12">${Math.round((p.v / sum) * 100)}%</span><span class="num b">${eur(p.v)}</span></div>`).join("")}
+        ${fixedPart < 0 ? `<div class="row g10 s14"><span class="mico" style="color:#5F7367">${svg("home2", "currentColor", 18, 2)}</span><span class="grow soft">Vaste kosten, min je belastingkorting</span><span class="num b ok-t">− ${eur(-fixedPart)}</span></div>` : ""}
+        ${bE ? `<div class="row g10 s14"><span class="mico" style="color:#1E7A34">${svg("sun", "currentColor", 18, 2)}</span><span class="grow soft">Terug van je zonnepanelen</span><span class="num b ok-t">− ${eur(bE)}</span></div>` : ""}
+        <span class="soft s13 lh sep">${big ? `${big.name} is je grootste kostenpost (${Math.round((big.v / sum) * 100)}%).` : ""} ${big && big.name === "Gas" ? "In de winter is dat normaal, ook met een warmtepomp: de ketel springt bij als het koud is en zorgt voor warm water." : ""}</span>
+      </section>` : "";
+
+    // 4. Wat de investeringen opleveren
+    const word = (v) => (v == null ? ["–", ""] : v >= 60 ? ["Flink", "ok"] : v >= 25 ? ["Goed", "ok"] : v >= 5 ? ["Bescheiden", ""] : v > -5 ? ["Nauwelijks", ""] : ["Kost geld", "warn"]);
+    const S = this._sun();
+    const invRows = O.invest.map((i) => { const [w, c] = word(i.v); return `
+      <div class="crow">
+        <div class="cico">${svg(i.icon, "#1E7A34", 22, 1.9)}</div>
+        <span class="s15 b">${i.name}</span>
+        <div class="col g4 endc"><span class="num s17 b orange">${i.v == null ? "–" : `± ${eur(i.v, 0)}`}</span><span class="muted s11">per maand</span><span class="pill ${c}">${w}</span></div>
+        <span class="cexp muted s12 lh">${i.note}</span>
+      </div>`; }).join("");
+    const invest = `
+      <section class="card">
+        <div class="col g2"><h2>Wat je investeringen opleveren</h2><span class="muted s13">Verwachting voor ${M}, op basis van de dagen tot nu toe</span></div>
+        ${O.save != null ? `<div class="savebox"><span class="muted s12">Samen, deze maand</span><span class="num t26 orange">± ${eur(O.save, 0)}</span><span class="muted s12 lh">Vergeleken met je verbruik van vorig jaar, tegen de prijzen van nu. Het weer telt ook mee: ${O.gdNow != null && O.ly && O.gdNow < O.ly.gd - 1 ? "het was zachter, dus een deel komt daardoor." : "het was ongeveer even koud."}</span></div>` : ""}
+        ${invRows}
+        <div class="crow">
+          <div class="cico">${svg("sun", "#E9823B", 22, 1.9)}</div>
+          <span class="s15 b">Zonnepanelen</span>
+          <div class="col g4 endc"><span class="pill">Winter</span></div>
+          <span class="cexp muted s12 lh">In ${M} weinig zon: vandaag ± ${num(S.today, 1)} kWh. In de zomer is dat 15 tot 25 kWh per dag. Live opbrengst volgt zodra SolarEdge gekoppeld is.</span>
+        </div>
+        <div class="crow">
+          <div class="cico">${svg("thermo", "#5F7367", 22, 1.9)}</div>
+          <span class="s15 b">Tado</span>
+          <div class="col g4 endc"><span class="pill">Niet meetbaar</span></div>
+          <span class="cexp muted s12 lh">Stookt slimmer, maar wat dat scheelt is niet los te meten.</span>
+        </div>
+        <div class="note"><span class="lh">Ter vergelijking: een gemiddeld huishouden geeft in de winter <b>€ 200 tot € 300 per maand</b> uit aan energie. Een besparing vanaf <b>€ 25</b> per maand is goed, vanaf <b>€ 60</b> flink.</span></div>
+      </section>`;
+
+    // 5. De driehoek: zon, batterij, warmtepomp
+    const cop = this._n(E.hpCop), heat = this._n(E.hpHeatMonth);
+    const hpKwhDay = this._hpKwhDay != null ? this._hpKwhDay : heat != null && cop ? heat / cop / O.days : null;
+    const share = hpKwhDay && S.today != null ? Math.min(100, Math.round((S.today / hpKwhDay) * 100)) : null;
+    const strong = share != null && share >= 50;
+    const tri = `
+      <section class="card">
+        <div class="col g2"><h2>Zon, batterij en warmtepomp</h2><span class="muted s13">Werken ze samen zoals beloofd?</span></div>
+        <div class="tri">
+          <svg viewBox="0 0 300 170" class="trilines" aria-hidden="true">
+            <path d="M150 34 L52 136" stroke="${strong ? "#E9823B" : "#E1E8DC"}" stroke-width="3" stroke-dasharray="${strong ? "0" : "5 7"}" fill="none"/>
+            <path d="M150 34 L248 136" stroke="${strong ? "#E9823B" : "#E1E8DC"}" stroke-width="3" stroke-dasharray="${strong ? "0" : "5 7"}" fill="none"/>
+            <path d="M52 136 L248 136" stroke="#41B236" stroke-width="3" fill="none"/>
+          </svg>
+          <div class="tnode" style="left:50%;top:0">${svg("sun", "#E9823B", 22)}<span class="s12 b">Zon</span></div>
+          <div class="tnode" style="left:17%;top:62%">${svg("battery", "#41B236", 22)}<span class="s12 b">Batterij</span></div>
+          <div class="tnode" style="left:83%;top:62%">${svg("hp", "#254D3A", 22)}<span class="s12 b">Warmtepomp</span></div>
+        </div>
+        <span class="soft s14 lh">${share != null
+          ? `Vandaag kan de zon ongeveer <b>${share}%</b> leveren van de stroom die je warmtepomp gebruikt (± ${num(hpKwhDay, 0)} kWh per dag).`
+          : "Hoeveel zon er naar je warmtepomp gaat, zie je hier zodra er genoeg metingen zijn."}
+          ${strong ? "De driehoek werkt: eigen zon, opgeslagen in je batterij, verwarmt je huis." : "In de winter is dat normaal weinig. Je batterij vult het aan met goedkope nachtstroom, zodat je warmtepomp toch voordelig draait. Van april tot september levert de zon het grootste deel."}</span>
+      </section>`;
+
+    // 6. Je apparaten
+    const st = (id) => this._st(id);
+    const off = (id) => { const s = st(id); return !s || s.state === "unavailable" || s.state === "unknown"; };
+    const soc = this._n(E.batSoc), bat = this._n(E.batPower);
+    const hpS = st(E.hpState);
+    const copWord = cop == null ? "" : cop >= 4 ? "uitstekend" : cop >= 3.2 ? "goed" : cop >= 2.5 ? "redelijk" : "laag";
+    const dev = [
+      { icon: "sun", name: "Zonnepanelen", ok: null, text: S.today != null ? `Nog geen live meting. Verwacht vandaag ± ${num(S.today, 1)} kWh.` : "Nog niet gekoppeld." },
+      { icon: "battery", name: "Thuisbatterij", ok: !off(E.batSoc), text: off(E.batSoc) ? "Geeft geen gegevens." : `${num(soc)}% vol, ${bat > 30 ? "levert stroom aan je huis" : bat < -30 ? "laadt op" : "in rust"}.` },
+      { icon: "hp", name: "Warmtepomp", ok: !off(E.hpState), text: off(E.hpState) ? "Geeft geen gegevens." : `${HP_STATE[hpS.state] || hpS.state}${cop ? `. Rendement ${num(cop, 1)}: ${copWord}` : ""}.` },
+      { icon: "meter", name: "Slimme meter", ok: !this._freshness().includes("slimme meter"), text: this._freshness().includes("slimme meter") ? "Geeft geen gegevens." : "Meet live je verbruik." },
+      { icon: "euro", name: "Prijzen van Frank", ok: !off(E.price) && !off(E.gas), text: off(E.gas) ? "Gasprijzen ontbreken even. Foxwise rekent met de laatst bekende prijs." : off(E.price) ? "Stroomprijzen ontbreken." : "Stroom- en gasprijzen zijn binnen." },
+    ];
+    const devices = `
+      <section class="card list">
+        <div class="col g2 devhead"><h2>Je apparaten</h2></div>
+        ${dev.map((d) => `
+          <div class="nrow">
+            <div class="cico">${svg(d.icon, "#254D3A", 20, 1.9)}</div>
+            <div class="col g2 grow"><span class="s15 b">${d.name}</span><span class="muted s12 lh">${d.text}</span></div>
+            <span class="status ${d.ok == null ? "idle" : d.ok ? "good" : "bad"}" title="${d.ok == null ? "Nog niet gekoppeld" : d.ok ? "Werkt" : "Storing"}"></span>
+          </div>`).join("")}
+      </section>`;
+
+    return `
+      ${this._head(`${DAYS[O.now.getDay()].charAt(0).toUpperCase() + DAYS[O.now.getDay()].slice(1)} ${O.now.getDate()} ${M}`, "Overzicht", this._livePill())}
+      ${verdict}
+      <div class="grid">
+        <div class="col g16">${perDay}${money}</div>
+        <div class="col g16">${invest}${tri}${devices}</div>
+      </div>`;
+  }
+
   _viewNu() {
     const P = this._prices();
     const d = new Date();
@@ -513,7 +821,9 @@ class FoxwisePanel extends HTMLElement {
     this._loadStats();
     const d = new Date();
     const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
-    const exp = this._n(E.expected), act = this._n(E.actual);
+    const act = this._n(E.actual);
+    const frankExp = this._n(E.expected);
+    const exp = this._n(E.costPerDay) != null ? this._n(E.costPerDay) * dim : frankExp; // op koers voor
     const last = this._n(E.lastInvoice), year = this._n(E.perYear), adv = this._n(E.advance);
     const perDay = this._n(E.costPerDay), perDayExp = this._n(E.costPerDayExp);
     const pct = exp ? Math.min(100, Math.round(((act || 0) / exp) * 100)) : 0;
@@ -568,7 +878,7 @@ class FoxwisePanel extends HTMLElement {
       <div class="grid">
         <div class="col g16">
           <section class="card">
-            <div class="col g2"><span class="muted s13">Verwacht deze maand</span><span class="num big">${eur(exp)}</span></div>
+            <div class="col g2"><span class="muted s13">Op koers voor deze maand</span><span class="num big">${eur(exp)}</span>${frankExp != null && Math.abs(frankExp - exp) > 5 ? `<span class="muted s12">Frank schat zelf ${eur(frankExp, 0)}. Foxwise rekent met je tempo tot nu toe.</span>` : ""}</div>
             <div class="col g6">
               <div class="meter thick"><div style="width:${pct}%;background:var(--text)"></div></div>
               <div class="row between muted s12"><span class="num">${eur(act)} tot nu toe</span><span>${d.getDate()} van ${dim} dagen</span></div>
@@ -752,7 +1062,7 @@ class FoxwisePanel extends HTMLElement {
   _nav() {
     const t = (id, icon, label) =>
       `<button data-action="tab" data-tab="${id}" ${this._tab === id ? 'aria-current="page"' : ""}>${svg(icon, "currentColor", 22, 2)}<span>${label}</span></button>`;
-    return `<nav aria-label="Hoofdmenu">${t("nu", "bolt", "Nu")}${t("kosten", "euro", "Kosten")}${t("besparing", "leaf", "Besparing")}${t("meldingen", "bell", "Meldingen")}</nav>`;
+    return `<nav aria-label="Hoofdmenu">${t("overzicht", "home2", "Overzicht")}${t("nu", "bolt", "Nu")}${t("kosten", "euro", "Kosten")}${t("besparing", "leaf", "Besparing")}${t("meldingen", "bell", "Meldingen")}</nav>`;
   }
 
   _render() {
@@ -760,16 +1070,16 @@ class FoxwisePanel extends HTMLElement {
     const ids = Object.values(E).filter((v) => typeof v === "string");
     const extra = Object.keys(this._hass.states).filter((k) => k.startsWith("input_boolean.energie_melding_") || k === "input_select.energie_melding_drempel");
     this._subscribeWeather();
-    const sig = [this._tab, this._priceKind, this._narrow, this._statsAt, (this._wx_hourly || []).length && this._wx_hourly[0].datetime, (this._wx_daily || []).length && this._wx_daily[0].temperature, ...ids.concat(extra).map((i) => this._hass.states[i]?.state)].join("|");
+    const sig = [this._tab, this._priceKind, this._narrow, this._statsAt, this._histAt, (this._wx_hourly || []).length && this._wx_hourly[0].datetime, (this._wx_daily || []).length && this._wx_daily[0].temperature, ...ids.concat(extra).map((i) => this._hass.states[i]?.state)].join("|");
     if (sig === this._sig) return;
     this._sig = sig;
-    const views = { kosten: () => this._viewKosten(), besparing: () => this._viewBesparing(), meldingen: () => this._viewMeldingen() };
+    const views = { overzicht: () => this._viewOverzicht(), kosten: () => this._viewKosten(), besparing: () => this._viewBesparing(), meldingen: () => this._viewMeldingen() };
     const view = (views[this._tab] || (() => this._viewNu()))();
     this.shadowRoot.innerHTML = `<style>${CSS}</style><div class="page"><main>${view}</main>${this._nav()}</div>`;
   }
 }
 
-const CSS = `:host{display:block;min-height:100vh;background:#F4F7F1;--bg:#F4F7F1;--card:#FFFFFF;--line:#E1E8DC;--line2:#CCD6C6;--text:#254D3A;--soft:#3D5E4C;--muted:#5F7367;--green:#1E7A34;--leaf:#41B236;--orange:#E9823B;--orange-t:#B4561A;
+const CSS = `:host{display:block;min-height:100vh;container-type:inline-size;background:#F4F7F1;--bg:#F4F7F1;--card:#FFFFFF;--line:#E1E8DC;--line2:#CCD6C6;--text:#254D3A;--soft:#3D5E4C;--muted:#5F7367;--green:#1E7A34;--leaf:#41B236;--orange:#E9823B;--orange-t:#B4561A;
   color:var(--text);font-family:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 *{box-sizing:border-box}
 .page{min-height:100vh;display:flex;flex-direction:column}
@@ -833,7 +1143,7 @@ h2{margin:0;font-size:17px;font-weight:600}
 button:disabled{cursor:default;opacity:.5}
 .iconbtn{width:44px;height:44px;border:0;border-radius:12px;background:var(--card);color:var(--text);display:flex;align-items:center;justify-content:center;cursor:pointer;border:1px solid var(--line)}
 nav{position:sticky;bottom:0;z-index:2;background:rgba(255,255,255,.96);backdrop-filter:blur(8px);border-top:1px solid var(--line);display:flex;justify-content:center;gap:8px;padding:8px 8px max(10px,env(safe-area-inset-bottom))}
-nav button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:76px;flex:0 1 96px;min-height:52px;border:0;background:transparent;color:var(--muted);font-weight:500;font-size:12px;font-family:inherit;cursor:pointer;border-radius:12px}
+nav button{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:60px;flex:0 1 96px;min-height:52px;border:0;background:transparent;color:var(--muted);font-weight:500;font-size:12px;font-family:inherit;cursor:pointer;border-radius:12px}
 nav button[aria-current=page]{color:var(--green);font-weight:700}
 nav button:hover{color:var(--text)}
 button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
@@ -851,7 +1161,24 @@ button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .hours{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;border-top:1px solid var(--line);padding-top:12px}.center{align-items:center}
 .sunrow{display:flex;gap:10px;align-items:flex-start;background:#FDF0E6;border-radius:14px;padding:12px;color:var(--text)}.sunrow svg{flex:none}
 .node .tag{font-size:9px;padding:1px 5px}
-@media (prefers-reduced-motion: reduce){.flow,.live i{animation:none}}
+.verdict{flex-direction:row;align-items:center;gap:18px;padding:22px}
+.foxwrap{flex:none;width:104px;height:104px;border-radius:28px;background:rgba(255,255,255,.08);display:flex;align-items:center;justify-content:center}
+.fox.blij{animation:bob 3.2s ease-in-out infinite}@keyframes bob{50%{transform:translateY(-3px) rotate(-2deg)}}
+.t22{font-size:22px;font-weight:700;letter-spacing:-.01em;color:#fff}
+.pill.on-dark{align-self:flex-start;background:rgba(255,255,255,.14);color:#fff}.pill.on-dark.ok{background:#41B236;color:#fff}.pill.on-dark.warn{background:#E9823B;color:#fff}
+.hero .ok-t{color:#9BE08A}.hero .orange-l{color:#F6B07C}.ok-t{color:var(--green)}
+.crow{display:grid;grid-template-columns:42px minmax(0,1fr) auto;column-gap:12px;row-gap:4px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.cexp{grid-column:2/4}
+.cico{width:42px;height:42px;flex:none;border-radius:13px;background:#F1F5EE;display:flex;align-items:center;justify-content:center}
+.endc{align-items:flex-end;text-align:right;flex:none}
+.savebox{display:flex;flex-direction:column;gap:2px;background:#FDF0E6;border-radius:16px;padding:14px}
+.mico{width:30px;height:30px;flex:none;border-radius:9px;background:#F1F5EE;display:flex;align-items:center;justify-content:center}
+.tri{position:relative;height:190px}.trilines{position:absolute;inset:0;width:100%;height:100%}
+.tnode{position:absolute;transform:translate(-50%,0);display:flex;flex-direction:column;align-items:center;gap:4px;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px 12px;min-width:92px}
+.status{width:12px;height:12px;border-radius:50%;flex:none}.status.good{background:var(--leaf);box-shadow:0 0 0 4px #E8F3E3}.status.bad{background:var(--orange);box-shadow:0 0 0 4px #FDF0E6}.status.idle{background:#C5D1BE;box-shadow:0 0 0 4px #EEF2EA}
+.devhead{padding:16px 0 6px}
+@container (max-width:560px){.verdict{flex-direction:column;align-items:flex-start;gap:12px}.foxwrap{width:76px;height:76px;border-radius:22px}.foxwrap svg{width:66px;height:66px}.t22{font-size:20px}}
+@media (prefers-reduced-motion: reduce){.flow,.live i,.fox{animation:none}}
 `;
 
 if (!customElements.get("foxwise-panel")) customElements.define("foxwise-panel", FoxwisePanel);
