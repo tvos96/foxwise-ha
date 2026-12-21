@@ -531,6 +531,9 @@ class FoxwisePanel extends HTMLElement {
     else if (save != null) mood = save >= 0.1 * zonder ? "blij" : save < -0.05 * zonder ? "bezorgd" : "neutraal";
     else if (costDiff != null) mood = costDiff <= -0.1 * lyFull ? "blij" : costDiff > 0.1 * lyFull ? "bezorgd" : "neutraal";
     else if (investTotal > 10) mood = "blij";
+    // Goed bezig, maar er komt een flinke bijbetaling aan: dan is het vosje niet onbezorgd blij.
+    const watch = mood === "blij" && settle != null && settle > 25;
+    if (watch) mood = "neutraal";
 
     // Gemiddeld stel, bij hetzelfde weer en dezelfde prijzen als nu
     const peerK = (PEER.gasYear - PEER.gasBaseDay * 365) / PEER.degreeDaysYear;
@@ -544,7 +547,7 @@ class FoxwisePanel extends HTMLElement {
     // Op je hele rekening: zelfde vaste kosten voor allebei, alleen het verbruik verschilt.
     const peerBill = peerCost != null && ourCost != null && exp != null ? exp + (peerCost - ourCost) : null;
 
-    return { now, dim, since, days, ly, actual, frankExp, billDays, settle, peerBill, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, issues };
+    return { now, dim, since, days, ly, actual, frankExp, billDays, settle, peerBill, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, watch, prelim: days < 7, issues };
   }
 
   _chip(pct, goodWhenDown = true) {
@@ -562,40 +565,69 @@ class FoxwisePanel extends HTMLElement {
     const M = MONTHS[O.now.getMonth()];
     const Mc = M.charAt(0).toUpperCase() + M.slice(1);
 
-    // 1. Oordeel van het vosje
-    const head = {
-      blij: `${Mc} gaat goed`,
-      neutraal: `${Mc} loopt zoals verwacht`,
-      bezorgd: O.issues.some((i) => i !== "gasprijzen") ? "Er is iets aan de hand" : `${Mc} is duurder dan verwacht`,
-    }[O.mood];
-    let line = `Je rekening voor ${M} komt waarschijnlijk uit op <b class="num">${eur(O.exp, 0)}</b>.`;
-    if (O.actual != null && O.billDays) line += ` Je hebt in ${O.billDays} dagen voor ${eur(O.actual, 0)} gebruikt. De rest van de maand rekenen we in hetzelfde tempo.`;
-    let settleLine = "";
-    if (O.settle != null) settleLine = O.settle > 10
-      ? `Frank rekent vooraf ${eur(O.frankExp, 0)}. Reken dus op ongeveer <b class="num orange-l">${eur(O.settle, 0)} extra</b> bij de volgende verrekening.`
-      : O.settle < -10
-        ? `Frank rekent vooraf ${eur(O.frankExp, 0)}. Je krijgt dus waarschijnlijk ongeveer <b class="num ok-t">${eur(-O.settle, 0)} terug</b>.`
-        : `Dat is ongeveer wat Frank vooraf rekent (${eur(O.frankExp, 0)}). Geen verrassingen.`;
-    if (O.zonder == null && O.costDiff != null) {
-      line += ` Vorig jaar ${M} was dat <b class="num">${eur(O.lyFull, 0)}</b>${O.lyPartial ? " (omgerekend naar een hele maand)" : ""}: `
-        + (Math.abs(O.costDiff) < 5 ? "ongeveer even veel." : O.costDiff < 0 ? `<b class="num ok-t">${eur(-O.costDiff, 0)} minder</b>.` : `<b class="num orange-l">${eur(O.costDiff, 0)} meer</b>.`);
-    }
-    let line2 = "";
-    if (O.issues.some((i) => i !== "gasprijzen")) line2 = `Foxwise krijgt geen gegevens van: ${O.issues.join(", ")}. Kijk bij Je apparaten hieronder.`;
-    else if (O.save != null && O.ly) line2 = `Zonder warmtepomp en batterij was dat <b class="num">${eur(O.zonder, 0)}</b> geweest: je verbruik van vorig jaar, met de prijzen van nu. `
-      + (O.save > 5 ? `Je investeringen schelen dus ongeveer <b class="num ok-t">${eur(O.save, 0)}</b>.` : O.save < -5 ? `Je betaalt nu ongeveer <b class="num orange-l">${eur(-O.save, 0)}</b> meer.` : "Dat scheelt nu nog weinig.");
-    else if (O.investTotal > 5) line2 = `Je warmtepomp en batterij schelen je ongeveer <b class="num">${eur(O.investTotal, 0)}</b> deze maand.`;
+    // 1. Oordeel van het vosje: één groot bedrag, één zin, de rest uitklapbaar.
+    const broken = O.issues.some((i) => i !== "gasprijzen");
+    const head = broken ? "Er is iets aan de hand"
+      : O.watch ? "Goed bezig, maar zet geld apart"
+      : { blij: `${Mc} gaat goed`, neutraal: `${Mc} loopt zoals verwacht`, bezorgd: `${Mc} is duurder dan verwacht` }[O.mood];
+    const pill = broken || O.watch || O.mood === "bezorgd" ? ["warn", "Let op"] : O.mood === "blij" ? ["ok", "Goed bezig"] : ["", "Normaal"];
+    let key = "";
+    if (broken) key = `Foxwise krijgt geen gegevens van: ${O.issues.join(", ")}.`;
+    else if (O.settle != null && O.settle > 10) key = `Zet <b class="num orange-l">± ${eur(O.settle, 0)}</b> apart. Dat komt bij de volgende verrekening van Frank.`;
+    else if (O.settle != null && O.settle < -10) key = `Je krijgt waarschijnlijk <b class="num ok-t">± ${eur(-O.settle, 0)}</b> terug van Frank.`;
+    else if (O.settle != null) key = "Dat klopt met wat Frank vooraf rekent. Geen verrassingen.";
+    const saveTxt = O.save != null && O.ly
+      ? (O.save > 5 ? `Je warmtepomp en batterij schelen <b class="num ok-t">± ${eur(O.save, 0)}</b> deze maand.` : O.save < -5 ? `Je betaalt nu <b class="num orange-l">± ${eur(-O.save, 0)}</b> meer dan zonder je investeringen.` : "Je investeringen schelen nu nog weinig.")
+      : O.investTotal > 5 ? `Je warmtepomp en batterij schelen <b class="num ok-t">± ${eur(O.investTotal, 0)}</b> deze maand.` : "";
+    const how = [
+      O.actual != null && O.billDays ? `Je hebt in ${O.billDays} dagen voor ${eur(O.actual, 0)} gebruikt, volgens Frank. De rest van de maand rekenen we in hetzelfde tempo.` : "",
+      O.frankExp != null ? `Frank rekent elke maand vooraf wat hij verwacht: ${eur(O.frankExp, 0)} voor ${M}. Het verschil met je echte kosten komt op de factuur van de maand erna.` : "",
+      O.zonder != null ? `Zonder warmtepomp en batterij was je rekening ± ${eur(O.zonder, 0)} geweest: je verbruik van ${M} vorig jaar, met de prijzen van nu.` : "",
+      O.prelim ? `Je meter in huis meet pas ${Math.max(1, Math.round(O.days))} ${Math.round(O.days) === 1 ? "dag" : "dagen"}. Daarom staat er "voorlopig" bij sommige cijfers. Na een week worden ze betrouwbaarder.` : "",
+    ].filter(Boolean);
     const verdict = `
       <section class="card hero verdict">
-        <div class="foxwrap">${fox(O.mood, 96)}</div>
+        <div class="foxwrap">${fox(O.mood === "blij" ? "blij" : broken || O.mood === "bezorgd" ? "bezorgd" : "neutraal", 96)}</div>
         <div class="col g6 grow">
-          <span class="pill ${O.mood === "blij" ? "ok" : O.mood === "bezorgd" ? "warn" : ""} on-dark">${O.mood === "blij" ? "Goed bezig" : O.mood === "bezorgd" ? "Let op" : "Normaal"}</span>
+          <div class="row g6 wrap"><span class="pill ${pill[0]} on-dark">${pill[1]}</span>${O.prelim ? `<span class="pill on-dark">Voorlopig</span>` : ""}</div>
           <h2 class="t22">${head}</h2>
-          <span class="s15 lh soft">${line}</span>
-          ${settleLine ? `<span class="s15 lh soft">${settleLine}</span>` : ""}
-          ${line2 ? `<span class="s14 lh soft">${line2}</span>` : ""}
+          ${O.exp != null ? `<div class="col g2 bill"><span class="s13 soft">Je rekening voor ${M}</span><span class="num big">± ${eur(O.exp, 0)}</span></div>` : ""}
+          ${key ? `<span class="s15 lh soft">${key}</span>` : ""}
+          ${saveTxt ? `<span class="s15 lh soft">${saveTxt}</span>` : ""}
+          ${how.length ? `<details class="how"><summary>Hoe rekenen we dit?</summary>${how.map((t) => `<p>${t}</p>`).join("")}</details>` : ""}
         </div>
       </section>`;
+
+    // 1a. Apparatenstrook: werkt alles?
+    const offS = (id) => { const x = this._st(id); return !x || x.state === "unavailable" || x.state === "unknown"; };
+    const fr = O.issues;
+    const strip = [
+      { icon: "sun", name: "Zon", ok: null, word: "Nog niet live" },
+      { icon: "battery", name: "Batterij", ok: !offS(E.batSoc) && !fr.includes("batterij"), word: offS(E.batSoc) ? "Storing" : `${num(this._n(E.batSoc))}% vol` },
+      { icon: "hp", name: "Warmte&shy;pomp", ok: !offS(E.hpState) && !fr.includes("warmtepomp"), word: offS(E.hpState) ? "Storing" : (HP_STATE[this._st(E.hpState).state] || "Werkt") },
+      { icon: "meter", name: "Meter", ok: !fr.includes("slimme meter"), word: fr.includes("slimme meter") ? "Storing" : "Werkt" },
+      { icon: "euro", name: "Prijzen", ok: !offS(E.price), word: offS(E.price) ? "Ontbreken" : offS(E.gas) ? "Gas even weg" : "Binnen" },
+    ];
+    const devStrip = `
+      <section class="card devstrip">
+        ${strip.map((d) => `
+          <div class="dev" title="${d.name.replace("&shy;", "")}: ${d.word}">
+            <div class="devico">${svg(d.icon, "#254D3A", 22, 1.9)}<span class="status ${d.ok == null ? "idle" : d.ok ? "good" : "bad"}"></span></div>
+            <span class="s13 b">${d.name}</span><span class="muted s11">${d.word}</span>
+          </div>`).join("")}
+      </section>`;
+
+    // 1c. Eén tip voor vandaag
+    const P = this._prices();
+    let tip = "";
+    if (P && P.best && P.best.mean < P.avg * 0.85) {
+      const hh = (d) => `${String(d.getHours()).padStart(2, "0")}:00`;
+      tip = `
+      <section class="card tipbar">
+        <span class="mico" style="color:#E9823B">${svg("bolt", "currentColor", 20, 2)}</span>
+        <span class="s14 lh"><b>Tip:</b> stroom is het goedkoopst ${this._dayWord(P.best.from)} van ${hh(P.best.from)} tot ${hh(P.best.till)}. Zet dan de wasmachine, droger of vaatwasser aan.</span>
+      </section>`;
+    }
 
     // 2. Per dag vergeleken met vorig jaar
     const ly = O.ly;
@@ -663,7 +695,7 @@ class FoxwisePanel extends HTMLElement {
       </div>`; }).join("");
     const invest = `
       <section class="card">
-        <div class="col g2"><h2>Wat je investeringen opleveren</h2><span class="muted s13">Verwachting voor ${M}, op basis van de dagen tot nu toe</span></div>
+        <div class="row between top g10"><div class="col g2"><h2>Wat je investeringen opleveren</h2><span class="muted s13">Verwachting voor ${M}, op basis van de dagen tot nu toe</span></div>${O.prelim ? `<span class="pill">Voorlopig</span>` : ""}</div>
         ${O.save != null ? `<div class="savebox"><span class="muted s12">Samen, deze maand</span><span class="num t26 orange">± ${eur(O.save, 0)}</span><span class="muted s12 lh">Vergeleken met je verbruik van vorig jaar, tegen de prijzen van nu. Het weer telt ook mee: ${O.gdNow != null && O.ly && O.gdNow < O.ly.gd - 1 ? "het was zachter, dus een deel komt daardoor." : "het was ongeveer even koud."}</span></div>` : ""}
         ${invRows}
         <div class="crow">
@@ -743,26 +775,30 @@ class FoxwisePanel extends HTMLElement {
       const gasPct = O.gasDay != null && O.peerGasDay ? Math.round(((O.gasDay - O.peerGasDay) / O.peerGasDay) * 100) : null;
       peer = `
       <section class="card">
-        <div class="row between top g10">
+        <div class="row between top g10 wrap">
           <div class="col g2"><h2>Hoe zuinig zijn jullie?</h2><span class="muted s13">Je rekening voor ${M}, vergeleken met ${PEER.label}. Zelfde weer, zelfde prijzen.</span></div>
-          <span class="pill ${cls}">${svg(pc < 5 ? "down" : "up", "currentColor", 14, 2.4)}${word}</span>
+          <div class="row g6">${O.prelim ? `<span class="pill">Voorlopig</span>` : ""}<span class="pill ${cls}">${svg(pc < 5 ? "down" : "up", "currentColor", 14, 2.4)}${word}</span></div>
         </div>
         ${bar("Jullie", O.exp, "#1E7A34", true)}
         ${bar("Gemiddeld stel", O.peerBill, "#C5D1BE")}
-        <span class="soft s14 lh">${Math.abs(pc) < 5 ? "Jullie zitten ongeveer op het gemiddelde." : pc < 0 ? `Jullie zijn ongeveer <b>${eur(O.peerBill - O.exp, 0)} per maand</b> goedkoper uit dan gemiddeld.` : `Jullie betalen ongeveer <b>${eur(O.exp - O.peerBill, 0)} per maand</b> meer dan gemiddeld.`}
-          ${gasPct != null ? ` Gas: <b>${num(O.gasDay, 1)} m³</b> per dag, gemiddeld is ${num(O.peerGasDay, 1)} m³.` : ""}
-          ${O.netElecDay != null ? ` Stroom: netto <b>${num(O.netElecDay, 1)} kWh</b> per dag, gemiddeld ${num(O.peerElecDay, 1)} kWh. Meer stroom is bij jullie logisch, want je verwarmt er deels mee.` : ""}</span>
-        <span class="muted s12 lh">Gemiddeld stel: ± ${num(PEER.elecYear)} kWh stroom en ${num(PEER.gasYear)} m³ gas per jaar, stookt op gas, zonder zonnepanelen of batterij. Jullie bedrag is je rekening van hierboven. Bij het gemiddelde stel tellen we dezelfde vaste kosten mee, zodat alleen het verbruik verschilt. Het verbruik per dag komt van je meter in huis. Bron: Nibud, CBS en Consumentenbond.</span>
+        <span class="soft s14 lh">${Math.abs(pc) < 5 ? "Jullie zitten ongeveer op het gemiddelde." : pc < 0 ? `Jullie zijn ongeveer <b>${eur(O.peerBill - O.exp, 0)} per maand</b> goedkoper uit dan gemiddeld.` : `Jullie betalen ongeveer <b>${eur(O.exp - O.peerBill, 0)} per maand</b> meer dan gemiddeld.`}</span>
+        <details class="how light"><summary>Hoe vergelijken we?</summary>
+          ${gasPct != null ? `<p>Gas: jullie ${num(O.gasDay, 1)} m³ per dag, gemiddeld ${num(O.peerGasDay, 1)} m³.</p>` : ""}
+          ${O.netElecDay != null ? `<p>Stroom: jullie netto ${num(O.netElecDay, 1)} kWh per dag, gemiddeld ${num(O.peerElecDay, 1)} kWh. Meer stroom is bij jullie logisch, want je verwarmt er deels mee.</p>` : ""}
+          <p>Gemiddeld stel: ± ${num(PEER.elecYear)} kWh stroom en ${num(PEER.gasYear)} m³ gas per jaar, stookt op gas, zonder zonnepanelen of batterij. Bij hen tellen we dezelfde vaste kosten mee als bij jullie, zodat alleen het verbruik verschilt. Bron: Nibud, CBS en Consumentenbond.</p>
+        </details>
       </section>`;
     }
 
     return `
       ${this._head(`${DAYS[O.now.getDay()].charAt(0).toUpperCase() + DAYS[O.now.getDay()].slice(1)} ${O.now.getDate()} ${M}`, "Overzicht", this._livePill())}
       ${verdict}
+      ${devStrip}
+      ${tip}
       ${peer}
       <div class="grid">
         <div class="col g16">${perDay}${money}</div>
-        <div class="col g16">${invest}${tri}${devices}</div>
+        <div class="col g16">${invest}${tri}</div>
       </div>`;
   }
 
@@ -1211,6 +1247,14 @@ button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .fox.blij{animation:bob 3.2s ease-in-out infinite}@keyframes bob{50%{transform:translateY(-3px) rotate(-2deg)}}
 .t22{font-size:22px;font-weight:700;letter-spacing:-.01em;color:#fff}
 .pill.on-dark{align-self:flex-start;background:rgba(255,255,255,.14);color:#fff}.pill.on-dark.ok{background:#41B236;color:#fff}.pill.on-dark.warn{background:#E9823B;color:#fff}
+.bill{margin:4px 0 2px}.bill .big{color:#fff}
+.how{margin-top:4px;color:#D7E6DB;font-size:13px;line-height:1.5}.how summary{cursor:pointer;color:#fff;font-weight:600;font-size:13px;list-style:none;display:inline-flex;align-items:center;gap:6px;padding:6px 0}.how summary::-webkit-details-marker{display:none}.how summary::after{content:"";width:7px;height:7px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg) translateY(-2px)}.how[open] summary::after{transform:rotate(-135deg) translateY(-1px)}.how p{margin:6px 0 0}
+.how.light{color:var(--muted);margin-top:0}.how.light summary{color:var(--green)}
+.devstrip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:14px 12px}
+.dev{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;min-width:0}.dev span{max-width:100%;overflow-wrap:anywhere;hyphens:manual;line-height:1.25}
+.devico{position:relative;width:46px;height:46px;border-radius:14px;background:#EEF2EA;display:flex;align-items:center;justify-content:center;margin-bottom:4px}.devico .status{position:absolute;top:-3px;right:-3px;width:11px;height:11px}
+@container (max-width:560px){.devstrip{gap:4px;padding:12px 6px}.devico{width:40px;height:40px;border-radius:12px}.dev .s13{font-size:12px}}
+.tipbar{flex-direction:row;align-items:center;gap:12px;padding:14px 18px;background:#FDF5EE;border-color:#F6DCC6}
 .hero .ok-t{color:#9BE08A}.hero .orange-l{color:#F6B07C}.ok-t{color:var(--green)}
 .crow{display:grid;grid-template-columns:42px minmax(0,1fr) auto;column-gap:12px;row-gap:4px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
 .cexp{grid-column:2/4}
