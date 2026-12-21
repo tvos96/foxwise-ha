@@ -15,6 +15,8 @@ const E = {
   hpOutside: "sensor.zolder_flint_p40_heat_pump_buitentemperatuur",
   hpCop: "sensor.warmtepomp_rendement",
   hpElec: "sensor.zolder_flint_p40_heat_pump_elektrisch_verbruik", // totaal kWh sinds installatie
+  solarKwp: 3.78,
+  hpHeatTotal: "sensor.zolder_flint_p40_heat_pump_geleverde_energie_verwarming", // totaal kWh warmte sinds installatie
   price: "sensor.frank_energie_stroomprijzen_huidige_elektriciteitsprijs_all_in_2",
   pIn: "sensor.frank_energie_stroomprijzen_huidige_elektriciteit_inkoopprijs_btw_2",
   pTax: "sensor.frank_energie_stroomprijzen_huidige_elektriciteit_energiebelasting_incl_btw_2",
@@ -32,9 +34,10 @@ const E = {
   savedMonth: "sensor.besparing_totaal_deze_maand",
   hpSavedMonth: "sensor.warmtepomp_besparing_deze_maand",
   batSavedMonth: "sensor.batterij_opbrengst_deze_maand",
-  batTrade: "sensor.smart_battery_cmxejy5rv004vno13ytxikmwm_periode_totaal_resultaat",
+  batTrade: "sensor.smart_battery_cmxejy5rv004vno13ytxikmwm_periode_totaal_te_verrekenen",
+  batTradeStart: "sensor.smart_battery_cmxejy5rv004vno13ytxikmwm_periode_startdatum",
   batTradeYesterday: "sensor.smart_battery_cmxejy5rv004vno13ytxikmwm_handelsresultaat_van_gisteren",
-  solarSteer: "sensor.solaredge_totaal_resultaat",
+  solarSteer: "sensor.solaredge_totale_bonus",
   yElecCost: "sensor.frank_energie_inzicht_kosten_elektriciteit_gisteren",
   yElecUse: "sensor.frank_energie_inzicht_verbruik_elektriciteit_gisteren",
   yGasCost: "sensor.frank_energie_inzicht_kosten_gas_gisteren",
@@ -368,7 +371,9 @@ class FoxwisePanel extends HTMLElement {
         return `<div class="bar" style="height:${h}px;background:${c}" title="${hh(r.from)}: ${eur(r.price, 3)}"></div>`;
       })
       .join("");
-    const ticks = [0, 6, 12, 18, rows.length - 1].filter((i) => rows[i]).map((i) => `<span>${hh(rows[i].from)}</span>`).join("");
+    const step = Math.max(1, Math.round((rows.length - 1) / 4));
+    const tickIdx = [...new Set([0, step, 2 * step, 3 * step, rows.length - 1].filter((i) => i < rows.length))];
+    const ticks = tickIdx.map((i) => `<span>${hh(rows[i].from)}</span>`).join("");
     return `
     <section class="card">
       <div class="row between top">
@@ -432,8 +437,8 @@ class FoxwisePanel extends HTMLElement {
     const cold = night && night.templow != null && night.templow <= 2;
     return `
     <div class="tiles">
-      <section class="tile"><span class="muted s13">Warmtepomp bespaard</span><span class="num t24 orange">${eur(hpSaved, 0)}</span><span class="muted s12">sinds installatie</span></section>
-      <section class="tile"><span class="muted s13">Gisteren betaald</span><span class="num t24">${eur(yTotal)}</span><span class="muted s12">stroom + gas − terug</span></section>
+      <section class="tile"><span class="muted s13">Warmtepomp bespaard</span><span class="num t24 orange">${eur(hpSaved, 0)}</span><span class="muted s12">sinds installatie, schatting</span></section>
+      <section class="tile"><span class="muted s13">Gisteren betaald</span><span class="num t24">${eur(this._frankLastDay != null ? this._frankLastDay : yTotal)}</span><span class="muted s12">${this._frankLastDay != null ? "alles bij elkaar, volgens Frank" : "stroom + gas − terug, zonder belasting"}</span></section>
       <section class="tile"><span class="muted s13">Batterij</span><div class="meter"><div style="width:${soc || 0}%"></div></div><span class="num s15 b">${num(((soc || 0) / 100) * E.batCapacityKwh, 1)} van ${E.batCapacityKwh} kWh</span><span class="muted s12">${batTxt}</span>${sunPct != null ? `<span class="muted s12">Zon morgen vult ± ${sunPct}% (zonder eigen verbruik)</span>` : ""}</section>
       <section class="tile"><span class="muted s13">Warmtepomp</span><span class="s15 b">${hpText}</span><span class="muted s12">Binnen ${num(room, 1)} °C · buiten ${num(out, 1)} °C</span>${night && night.templow != null ? `<span class="s12 ${cold ? "orange b" : "muted"}">${cold ? `Koude nacht (${num(night.templow, 0)} °C): warmtepomp draait meer` : `Vannacht ${num(night.templow, 0)} °C`}</span>` : ""}</section>
     </div>`;
@@ -449,21 +454,22 @@ class FoxwisePanel extends HTMLElement {
     Promise.all([
       this._hass.callWS({ type: "recorder/statistics_during_period", start_time: from.toISOString(), period: "month", statistic_ids: HIST.map((k) => "foxwise:historie_" + k), types: ["mean"] }).catch(() => ({})),
       this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(since.getFullYear(), since.getMonth(), since.getDate()).toISOString(), period: "day", statistic_ids: [E.hpOutside], types: ["mean"] }).catch(() => ({})),
-      this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(Date.now() - 8 * 86400000).toISOString(), period: "day", statistic_ids: [E.hpElec, E.actual], types: ["change"] }).catch(() => ({})),
+      this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(Date.now() - 8 * 86400000).toISOString(), period: "day", statistic_ids: [E.actual], types: ["change"] }).catch(() => ({})),
+      this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(since.getFullYear(), since.getMonth(), since.getDate()).toISOString(), period: "month", statistic_ids: [E.hpElec, E.hpHeatTotal], types: ["change"] }).catch(() => ({})),
       (() => {
         const n = new Date(), f = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
         return fetch("https://www.daggegevens.knmi.nl/klimatologie/daggegevens", { method: "POST",
           body: new URLSearchParams({ stns: "260", vars: "TG", start: f(new Date(n.getFullYear(), n.getMonth(), 1)), end: f(n), fmt: "json" }) })
           .then((r) => r.json()).catch(() => []);
       })(),
-    ]).then(([h, t, e, kn]) => {
+    ]).then(([h, t, e, hp, kn]) => {
+      const sum = (id) => { const r = hp[id] || []; return r.length ? r.reduce((a, x) => a + (x.change || 0), 0) : null; };
+      this._hpElecM = sum(E.hpElec); this._hpHeatM = sum(E.hpHeatTotal);
       const tg = (Array.isArray(kn) ? kn : []).map((r) => r.TG).filter((v) => Number.isFinite(v)).map((v) => v / 10);
       this._gdMonth = tg.length ? tg.reduce((a, v) => a + Math.max(0, 18 - v), 0) / tg.length : null;
       // Franks werkelijke kosten van de laatste dag: de laatste stap omhoog van de teller.
       const fa = (e[E.actual] || []).map((r) => r.change).filter((v) => Number.isFinite(v) && v > 0);
       this._frankLastDay = fa.length ? fa[fa.length - 1] : null;
-      const days = (e[E.hpElec] || []).map((r) => r.change).filter((v) => Number.isFinite(v) && v > 0.3);
-      this._hpKwhDay = days.length ? days.reduce((a, v) => a + v, 0) / days.length : null;
       const m = new Map();
       HIST.forEach((k) => (h["foxwise:historie_" + k] || []).forEach((r) => {
         const d = new Date(r.start); const key = `${d.getFullYear()}-${d.getMonth()}`;
@@ -500,7 +506,10 @@ class FoxwisePanel extends HTMLElement {
     const gas = this._n(E.gasMonth), elec = this._n(E.elecMonth), back = this._n(E.backMonth);
     const gasDay = gas != null && days >= 0.5 ? gas / days : null;
     const gasWithout = k != null && gdNow != null ? base + k * gdNow : null;
-    const gasSavePct = gasDay != null && gasWithout && k * gdNow > 0.5 ? Math.round((1 - Math.max(gasDay - base, 0) / (k * gdNow)) * 100) : null;
+    // Gas voor verwarming vergeleken met vorig jaar in dezelfde maand, omgerekend naar het weer van de gemeten dagen.
+    const lyGd = ly && ly.dagen ? ly.gas / ly.dagen : null;
+    const lyHeatNow = lyGd != null && ly.gd && gdNow != null ? Math.max(lyGd - base, 0) * (gdNow / ly.gd) : null;
+    const gasSavePct = gasDay != null && lyHeatNow > 0.5 ? Math.round((1 - Math.max(gasDay - base, 0) / lyHeatNow) * 100) : null;
 
     // Alle bedragen komen van Frank zelf: dat is wat je straks betaalt.
     // Frank telt stroom, gas en vaste kosten; je meter in huis ziet de vaste kosten en heffingen niet.
@@ -537,7 +546,7 @@ class FoxwisePanel extends HTMLElement {
     const hpV = save != null ? save - (batV || 0) : proj(hpM);
     const invest = [
       { id: "hp", icon: "hp", name: "Warmtepomp", v: hpV, note: gasSavePct != null ? `${gasSavePct}% minder gas voor verwarming, gecorrigeerd voor het weer` : "Minder gas, meer stroom" },
-      { id: "bat", icon: "battery", name: "Thuisbatterij", v: batV, note: "Laadt op goedkope uren en levert aan je huis als stroom duur is" },
+      { id: "bat", icon: "battery", name: "Thuisbatterij", v: batV, note: "Wat de batterij in huis levert, plus wat Frank met je verrekent voor de handel" },
     ];
     const investTotal = save != null ? save : invest.reduce((a, i) => a + (i.v || 0), 0);
 
@@ -563,7 +572,7 @@ class FoxwisePanel extends HTMLElement {
     // Op je hele rekening: zelfde vaste kosten voor allebei, alleen het verbruik verschilt.
     const peerBill = peerCost != null && ourCost != null && exp != null ? exp + (peerCost - ourCost) : null;
 
-    return { now, dim, since, days, ly, gdMonth, lyGasAdj, actual, frankExp, billDays, settle, peerBill, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, watch, prelim: days < 7, issues };
+    return { now, dim, since, days, ly, lyHeatNow, gdMonth, lyGasAdj, actual, frankExp, billDays, settle, peerBill, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, watch, prelim: days < 7, issues };
   }
 
   _chip(pct, goodWhenDown = true) {
@@ -672,7 +681,7 @@ class FoxwisePanel extends HTMLElement {
         ${cmpRow("flame", "#E9823B", "Gas", num(O.gasDay, 1), "m³", `${num(gasLy, 1)} m³`, this._chip(pct(O.gasDay, gasLy)),
           (O.gasSavePct != null ? `Je warmtepomp neemt het meeste stookwerk over: <b>${O.gasSavePct}% minder gas</b> voor verwarming, gecorrigeerd voor het weer.` : "Je warmtepomp neemt stookwerk over van de ketel.") + weather)}
         ${cmpRow("plug", "#1E7A34", "Stroom van het net", num(elecDay, 1), "kWh", `${num(elecLy, 1)} kWh`, `<span class="pill">${svg("check", "currentColor", 14, 2.4)}Verwacht</span>`,
-          "Meer dan vorig jaar, en dat hoort zo: je warmtepomp verwarmt op stroom en je batterij laadt op goedkope uren.")}
+          `Meer dan vorig jaar, en dat hoort zo: je warmtepomp verwarmt op stroom${this._hpElecM != null && O.days >= 0.5 ? ` (± ${num(this._hpElecM / O.days, 1)} kWh per dag)` : ""}. En Frank laadt je batterij ook van het net om mee te handelen.`)}
         ${cmpRow("euro", "#254D3A", "Kosten", eur(costDay), "", eur(costLy), this._chip(pct(costDay, costLy)),
           "Alles bij elkaar: stroom, gas, vaste kosten en wat je terugkrijgt.")}
         ${ly.gasprijs && O.gasNow != null ? cmpRow("flame", "#B4561A", "Gasprijs", eur(O.gasNow), "per m³", eur(ly.gasprijs), this._chip(pct(O.gasNow, ly.gasprijs)),
@@ -686,7 +695,7 @@ class FoxwisePanel extends HTMLElement {
     const parts = [
       { icon: "plug", name: "Stroom", v: yE, c: "#41B236", note: "" },
       { icon: "flame", name: "Gas", v: yG, c: "#E9823B", note: "" },
-      { icon: "home2", name: "Vaste kosten en heffingen", v: yRest != null && yRest > 0.05 ? yRest : null, c: "#9DBBA8" },
+      { icon: "home2", name: "Energiebelasting en vaste kosten", v: yRest != null && yRest > 0.05 ? yRest : null, c: "#9DBBA8" },
     ].filter((p) => p.v != null && p.v > 0);
     const sum = parts.reduce((a, p) => a + p.v, 0);
     const big = parts.slice().sort((a, b) => b.v - a.v)[0];
@@ -696,11 +705,16 @@ class FoxwisePanel extends HTMLElement {
         <div class="stack tall">${parts.map((p) => `<div style="flex:${Math.round(p.v * 100)} 1 0;background:${p.c}"></div>`).join("")}</div>
         ${parts.map((p) => `<div class="row g10 s14"><span class="mico" style="color:${p.c}">${svg(p.icon, "currentColor", 18, 2)}</span><span class="grow soft">${p.name}</span><span class="muted s12">${Math.round((p.v / sum) * 100)}%</span><span class="num b">${eur(p.v)}</span></div>`).join("")}
         ${yB ? `<div class="row g10 s14"><span class="mico" style="color:#1E7A34">${svg("sun", "currentColor", 18, 2)}</span><span class="grow soft">Terug van je zonnepanelen</span><span class="num b ok-t">− ${eur(yB)}</span></div>` : ""}
-        <span class="soft s13 lh sep">${big ? `${big.name} ${big.name.includes(" en ") ? "waren" : "was"} je grootste post (${Math.round((big.v / sum) * 100)}%).` : ""} Vaste kosten en heffingen betaal je elke dag, ook als je niets verbruikt. Je meter in huis ziet die niet, Frank wel. Daarom rekent Foxwise met de bedragen van Frank.</span>
+        <span class="soft s13 lh sep">${big ? `${big.name} ${big.name.includes(" en ") ? "waren" : "was"} je grootste post (${Math.round((big.v / sum) * 100)}%).` : ""} Frank toont stroom en gas zonder energiebelasting. Die belasting, de vaste kosten en je belastingkorting zitten samen in de derde post. Daarom rekent Foxwise met de totalen van Frank.</span>
       </section>` : "";
 
     // 4. Wat de investeringen opleveren
-    const word = (v) => (v == null ? ["–", ""] : v >= 60 ? ["Flink", "ok"] : v >= 25 ? ["Goed", "ok"] : v >= 5 ? ["Bescheiden", ""] : v > -5 ? ["Nauwelijks", ""] : ["Kost geld", "warn"]);
+    // Geen losse oordeelwoorden: laat zien welk deel van je rekening het scheelt.
+    const word = (v) => {
+      if (v == null || !O.zonder) return ["–", ""];
+      const p = Math.round((v / O.zonder) * 100);
+      return v < -5 ? ["Kost geld", "warn"] : [`${p}% van je rekening`, p >= 5 ? "ok" : ""];
+    };
     const S = this._sun();
     const invRows = O.invest.map((i) => { const [w, c] = word(i.v); return `
       <div class="crow">
@@ -712,13 +726,13 @@ class FoxwisePanel extends HTMLElement {
     const invest = `
       <section class="card">
         <div class="row between top g10"><div class="col g2"><h2>Wat je investeringen opleveren</h2><span class="muted s13">Verwachting voor ${M}, op basis van de dagen tot nu toe</span></div>${O.prelim ? `<span class="pill">Voorlopig</span>` : ""}</div>
-        ${O.save != null ? `<div class="savebox"><span class="muted s12">Samen, deze maand</span><span class="num t26 orange">± ${eur(O.save, 0)}</span><span class="muted s12 lh">Vergeleken met je verbruik van vorig jaar, tegen de prijzen van nu. Het weer telt ook mee: ${O.gdNow != null && O.ly && O.gdNow < O.ly.gd - 1 ? "het was zachter, dus een deel komt daardoor." : "het was ongeveer even koud."}</span></div>` : ""}
+        ${O.save != null ? `<div class="savebox"><span class="muted s12">Samen, deze maand</span><span class="num t26 orange">± ${eur(O.save, 0)}</span><span class="muted s12 lh">Zonder warmtepomp en batterij was je rekening ± ${eur(O.zonder, 0)} geweest: je verbruik van ${M} vorig jaar, met de prijzen van nu. Omdat deze maand ${O.gdMonth != null && O.ly && O.gdMonth < O.ly.gd ? "zachter" : "kouder"} is, hebben we dat verbruik omgerekend naar het weer van nu (KNMI De Bilt).</span></div>` : ""}
         ${invRows}
         <div class="crow">
           <div class="cico">${svg("sun", "#E9823B", 22, 1.9)}</div>
           <span class="s15 b">Zonnepanelen</span>
           <div class="col g4 endc"><span class="pill">Winter</span></div>
-          <span class="cexp muted s12 lh">In ${M} weinig zon: vandaag ± ${num(S.today, 1)} kWh. In de zomer is dat 15 tot 25 kWh per dag. Live opbrengst volgt zodra SolarEdge gekoppeld is.</span>
+          <span class="cexp muted s12 lh">In ${M} weinig zon: vandaag ± ${num(S.today, 1)} kWh (prognose). In juni is dat gemiddeld ± ${num(E.solarKwp * 4, 0)} kWh per dag. Wat de panelen opleveren tellen we mee zodra SolarEdge live gekoppeld is.</span>
         </div>
         <div class="crow">
           <div class="cico">${svg("thermo", "#5F7367", 22, 1.9)}</div>
@@ -726,12 +740,11 @@ class FoxwisePanel extends HTMLElement {
           <div class="col g4 endc"><span class="pill">Niet meetbaar</span></div>
           <span class="cexp muted s12 lh">Stookt slimmer, maar wat dat scheelt is niet los te meten.</span>
         </div>
-        <div class="note"><span class="lh">Ter vergelijking: een gemiddeld huishouden geeft in de winter <b>€ 200 tot € 300 per maand</b> uit aan energie. Een besparing vanaf <b>€ 25</b> per maand is goed, vanaf <b>€ 60</b> flink.</span></div>
       </section>`;
 
     // 5. De driehoek: zon, batterij, warmtepomp
     const cop = this._n(E.hpCop), heat = this._n(E.hpHeatMonth);
-    const hpKwhDay = this._hpKwhDay != null ? this._hpKwhDay : heat != null && cop ? heat / cop / O.days : null;
+    const hpKwhDay = this._hpElecM != null && O.days >= 1 ? this._hpElecM / O.days : null;
     const share = hpKwhDay && S.today != null ? Math.min(100, Math.round((S.today / hpKwhDay) * 100)) : null;
     const strong = share != null && share >= 50;
     const tri = `
@@ -750,7 +763,7 @@ class FoxwisePanel extends HTMLElement {
         <span class="soft s14 lh">${share != null
           ? `Vandaag kan de zon ongeveer <b>${share}%</b> leveren van de stroom die je warmtepomp gebruikt (± ${num(hpKwhDay, 0)} kWh per dag).`
           : "Hoeveel zon er naar je warmtepomp gaat, zie je hier zodra er genoeg metingen zijn."}
-          ${strong ? "De driehoek werkt: eigen zon, opgeslagen in je batterij, verwarmt je huis." : "In de winter is dat normaal weinig. Je batterij vult het aan met goedkope nachtstroom, zodat je warmtepomp toch voordelig draait. Van april tot september levert de zon het grootste deel."}</span>
+          ${strong ? "De driehoek werkt: eigen zon, opgeslagen in je batterij, verwarmt je huis." : "In de winter is dat normaal weinig. Je batterij staat nu op handelen door Frank: die laadt en ontlaadt op momenten die voor de handel gunstig zijn, niet speciaal voor je warmtepomp. De driehoek gaat pas echt werken als er meer zon is."}</span>
       </section>`;
 
     // 6. Je apparaten
@@ -819,6 +832,7 @@ class FoxwisePanel extends HTMLElement {
   }
 
   _viewNu() {
+    this._loadHist();
     const P = this._prices();
     const d = new Date();
     const date = `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]} · ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
@@ -887,9 +901,11 @@ class FoxwisePanel extends HTMLElement {
     (st[E.hpSavedMonth] || []).forEach((r) => put(new Date(r.start), "saved", r.max));
     (st[E.batSavedMonth] || []).forEach((r) => put(new Date(r.start), "saved", r.max));
     const now = new Date();
-    const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const last = this._n(E.lastInvoice);
-    if (last != null && !(months.get(key(prev)) || {}).cost) put(prev, "cost", last);
+    // Oude maanden: je echte rekeningen van ANWB (alleen hele maanden; de overstapmaand laten we weg).
+    this._loadHist();
+    for (const r of (this._hist || new Map()).values()) {
+      if (r.kosten != null && r.dagen >= 25 && !(months.get(key(r.d)) || {}).cost) put(r.d, "cost", r.kosten);
+    }
     const cur = new Date(now.getFullYear(), now.getMonth(), 1);
     const OT = this._over();
     put(cur, "cost", OT.exp != null ? OT.exp : this._n(E.expected));
@@ -900,16 +916,16 @@ class FoxwisePanel extends HTMLElement {
     const bars = rows.map((r) => {
       const isCur = r.d.getMonth() === now.getMonth() && r.d.getFullYear() === now.getFullYear();
       const hc = Math.round(((r.cost || 0) / max) * 120), hs = Math.round((Math.max(r.saved, 0) / max) * 120);
-      return `<div class="mcol"><span class="num s11 b">${r.cost == null ? "–" : eur(r.cost, 0)}</span>
+      return `<div class="mcol"><span class="num s11 b">${r.cost == null ? "–" : Math.round(r.cost)}</span>
         <div class="mstack"><div class="msave" style="height:${hs}px"></div><div class="mcost${isCur ? " cur" : ""}" style="height:${hc}px"></div></div>
         <span class="muted s11">${MONTHS[r.d.getMonth()].slice(0, 3)}</span></div>`;
     }).join("");
     return `
       <section class="card">
-        <div class="col g2"><h2>Per maand</h2><span class="muted s13">Wat je betaalde${avg ? `, gemiddeld ${eur(avg, 0)} per maand dit jaar` : ""}</span></div>
+        <div class="col g2"><h2>Per maand</h2><span class="muted s13">Wat je per maand betaalde, in euro</span></div>
         <div class="months">${bars}</div>
         <div class="row g16 s12 muted wrap"><span class="row g6"><span class="dot" style="background:#254D3A"></span>Betaald</span><span class="row g6"><span class="dot" style="background:var(--orange)"></span>Bespaard door investeringen</span><span class="row g6"><span class="dot" style="background:#9DBBA8"></span>Deze maand (verwacht)</span></div>
-        <span class="muted s12 lh">Home Assistant meet sinds december 2026. Elke maand komt er een staaf bij. Eerdere maanden haal ik niet uit Frank op; vorige maand komt van je laatste factuur.</span>
+        <span class="muted s12 lh">Tot en met oktober: je rekeningen van ANWB. November ontbreekt, want toen ben je halverwege overgestapt naar Frank. December is een verwachting op basis van je verbruik tot nu toe.</span>
       </section>`;
   }
 
@@ -984,8 +1000,8 @@ class FoxwisePanel extends HTMLElement {
               <div class="row between muted s12"><span class="num">${eur(act)} tot nu toe</span><span>${d.getDate()} van ${dim} dagen</span></div>
             </div>
             <div class="three">
-              <div class="col g2"><span class="muted s11">Vorige maand</span><span class="num s15 b">${eur(last)}</span></div>
-              <div class="col g2"><span class="muted s11">Per jaar</span><span class="num s15 b">± ${eur(year, 0)}</span></div>
+              <div class="col g2"><span class="muted s11">Factuur november</span><span class="num s15 b">${eur(last)}</span></div>
+              <div class="col g2"><span class="muted s11">${MONTHS[d.getMonth()].charAt(0).toUpperCase() + MONTHS[d.getMonth()].slice(1)} vorig jaar</span><span class="num s15 b">${OO.ly && OO.ly.kosten != null ? eur(OO.ly.kosten) : "–"}</span></div>
               <div class="col g2"><span class="muted s11">Vooraf deze maand</span><span class="num s15 b" style="color:${warn ? "var(--orange-t)" : "var(--text)"}">${eur(frankExp)}</span></div>
             </div>
             ${warn}
@@ -1048,10 +1064,12 @@ class FoxwisePanel extends HTMLElement {
         <div class="col g2 grow"><span class="s15 b">${name}${est ? ' <span class="tag">schatting</span>' : ""}</span><span class="muted s12 lh">${sub}</span></div>
         <span class="num s17 b ${pending ? "muted" : "orange"}">${amount}</span>
       </div>`;
+    this._loadHist();
     const hp = this._n(E.gasLast) == null ? null : this._n(E.hpSaved), bt = this._n(E.batTrade), bty = this._n(E.batTradeYesterday), ss = this._n(E.solarSteer);
+    const btStart = this._st(E.batTradeStart) ? new Date(this._st(E.batTradeStart).state) : null;
 
     // Warmte
-    const heat = this._n(E.hpHeatMonth), gas = this._n(E.gasMonth);
+    const heat = this._hpHeatM != null ? this._hpHeatM : this._n(E.hpHeatMonth), gas = this._n(E.gasMonth);
     const gasHeat = gas != null ? gas * 8.8 * 0.9 : null;
     const share = heat != null && gasHeat != null && heat + gasHeat > 1 ? Math.round((heat / (heat + gasHeat)) * 100) : null;
     const cop = this._n(E.hpCop);
@@ -1066,14 +1084,14 @@ class FoxwisePanel extends HTMLElement {
         <div class="col g16">
           <section class="card">
             <div class="col g2"><h2>Sinds het begin</h2><span class="muted s13">Wat je meer had betaald zonder</span></div>
-            ${saveRow("Warmtepomp", "sinds installatie, tegenover stoken op gas", plus(hp, 0), "#41B236", "#E8F3E3", false, true)}
-            ${saveRow("Batterijhandel Frank", bty != null ? `Frank handelt met je batterij · gisteren ${eur(bty)}` : "Frank handelt met je batterij", plus(bt), "#1E7A34", "#EAF4E6")}
-            ${saveRow("Slim sturen zonnepanelen", "Frank zet de panelen uit bij negatieve prijzen", plus(ss), "#E9823B", "#FDF0E6")}
+            ${saveRow("Warmtepomp", "sinds installatie (26 oktober), tegenover stoken op gas, gerekend met de prijzen van nu", plus(hp, 0), "#41B236", "#E8F3E3", false, true)}
+            ${saveRow("Batterijhandel Frank", `${btStart && !isNaN(btStart) ? `Sinds ${btStart.getDate()} ${MONTHS[btStart.getMonth()]}, ` : ""}wat Frank met je verrekent${bty != null ? ` · gisteren ${eur(bty)} handel` : ""}`, plus(bt), "#1E7A34", "#EAF4E6")}
+            ${saveRow("Slim sturen zonnepanelen", "Bonus van Frank voor het uitzetten van je panelen bij negatieve prijzen", plus(ss), "#E9823B", "#FDF0E6")}
             ${saveRow("Zonnepanelen", "opbrengst wordt gekoppeld zodra SolarEdge reageert. Prognose staat al op Nu.", "volgt", "#8A9A90", "#EEF2EA", true)}
-            <div class="note">${svg("bell", "#5F7367", 18, 2)}<span><b>Hoe rekenen we?</b> De warmtepomp: de warmte die hij maakte, omgerekend naar gas (8,8 kWh per m³, ketel 90%), min de stroom die hij gebruikte, tegen de prijzen van dat uur. Dat is een schatting.</span></div>
+            <div class="note">${svg("bell", "#5F7367", 18, 2)}<span><b>Hoe rekenen we?</b> De warmtepomp: de warmte die hij maakte, omgerekend naar gas (8,8 kWh per m³, ketel 90%), min de stroom die hij gebruikte. Dat is een schatting. Het maandbedrag op het Overzicht rekent anders (met je verbruik van vorig jaar), dus die twee tel je niet zomaar op.</span></div>
           </section>
           <section class="card">
-            <div class="col g2"><h2>Waar je warmte vandaan komt</h2><span class="muted s13">Deze maand: warmtepomp en cv-ketel samen</span></div>
+            <div class="col g2"><h2>Waar je warmte vandaan komt</h2><span class="muted s13">Sinds ${this._since().getDate()} ${MONTHS[this._since().getMonth()]}: warmtepomp en cv-ketel samen</span></div>
             ${share == null ? `<span class="soft s13 lh">Wordt gemeten. Na een paar koude dagen zie je hier hoeveel warmte uit je warmtepomp komt.</span>` : `
             <div class="stack tall"><div style="flex:${share} 1 0;background:#41B236"></div><div style="flex:${100 - share} 1 0;background:#E9823B"></div></div>
             <div class="row between s13"><span class="row g6"><span class="dot" style="background:#41B236"></span>Warmtepomp ${share}%</span><span class="row g6"><span class="dot" style="background:#E9823B"></span>Gas ${100 - share}%</span></div>`}
@@ -1086,9 +1104,9 @@ class FoxwisePanel extends HTMLElement {
             <span class="pill warn" style="align-self:flex-start">Belangrijk: over ${Math.max(0, Math.ceil((new Date(2027, 0, 1) - new Date()) / 86400000))} dagen</span>
             <h2>Je batterij en 1 januari 2027</h2>
             <span class="soft s14 lh">Tot en met 31 december mag je stroom die je teruglevert wegstrepen tegen stroom die je gebruikt. Dat heet salderen.</span>
-            <span class="soft s14 lh">Vanaf 1 januari 2027 stopt dat. Teruggeleverde stroom levert dan alleen nog de kale stroomprijs op, zonder energiebelasting en btw. Frank rekent ook terugleverkosten.</span>
+            <span class="soft s14 lh">Vanaf 1 januari 2027 stopt dat. Teruggeleverde stroom levert dan alleen nog de kale stroomprijs op, zonder energiebelasting en btw.</span>
             ${loss != null ? `<div class="note warn">${svg("warn", "#B4561A", 18, 2)}<span>Gisteren leverde je ${num(yBack, 1)} kWh terug. Zonder salderen had dat ongeveer <b>${eur(loss)}</b> minder opgeleverd. Schatting.</span></div>` : ""}
-            <span class="soft s14 lh"><b>Wat betekent dat voor jou?</b> Hoe meer stroom je zelf gebruikt of opslaat in je batterij, hoe meer je bespaart. Je batterij gaat vanaf januari echt voor je werken. Foxwise laat je dan zien wat dat oplevert.</span>
+            <span class="soft s14 lh"><b>Wat betekent dat voor jou?</b> Hoe meer stroom je zelf gebruikt of opslaat in je batterij, hoe meer je bespaart. Vanaf januari is stroom zelf gebruiken dus meer waard dan terugleveren.</span>
           </section>
           <section class="card">
             <h2>Tado</h2>
@@ -1273,7 +1291,7 @@ button:focus-visible{outline:2px solid var(--green);outline-offset:2px}
 .devstrip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:14px 12px}
 .dev{display:flex;flex-direction:column;align-items:center;text-align:center;gap:3px;min-width:0}.dev span{max-width:100%;overflow-wrap:anywhere;hyphens:manual;line-height:1.25}
 .devico{position:relative;width:46px;height:46px;border-radius:14px;background:#EEF2EA;display:flex;align-items:center;justify-content:center;margin-bottom:4px}.devico .status{position:absolute;top:-3px;right:-3px;width:11px;height:11px}
-@container (max-width:560px){.devstrip{gap:4px;padding:12px 6px}.devico{width:40px;height:40px;border-radius:12px}.dev .s13{font-size:12px}}
+@container (max-width:560px){.months{gap:3px}.mcol{flex:1 0 20px}.mcol .num{font-size:10px}.devstrip{gap:4px;padding:12px 6px}.devico{width:40px;height:40px;border-radius:12px}.dev .s13{font-size:12px}}
 .tipbar{flex-direction:row;align-items:center;gap:12px;padding:14px 18px;background:#FDF5EE;border-color:#F6DCC6}
 .hero .ok-t{color:#9BE08A}.hero .orange-l{color:#F6B07C}.ok-t{color:var(--green)}
 .crow{display:grid;grid-template-columns:42px minmax(0,1fr) auto;column-gap:12px;row-gap:4px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
