@@ -450,7 +450,15 @@ class FoxwisePanel extends HTMLElement {
       this._hass.callWS({ type: "recorder/statistics_during_period", start_time: from.toISOString(), period: "month", statistic_ids: HIST.map((k) => "foxwise:historie_" + k), types: ["mean"] }).catch(() => ({})),
       this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(since.getFullYear(), since.getMonth(), since.getDate()).toISOString(), period: "day", statistic_ids: [E.hpOutside], types: ["mean"] }).catch(() => ({})),
       this._hass.callWS({ type: "recorder/statistics_during_period", start_time: new Date(Date.now() - 8 * 86400000).toISOString(), period: "day", statistic_ids: [E.hpElec, E.actual], types: ["change"] }).catch(() => ({})),
-    ]).then(([h, t, e]) => {
+      (() => {
+        const n = new Date(), f = (d) => `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+        return fetch("https://www.daggegevens.knmi.nl/klimatologie/daggegevens", { method: "POST",
+          body: new URLSearchParams({ stns: "260", vars: "TG", start: f(new Date(n.getFullYear(), n.getMonth(), 1)), end: f(n), fmt: "json" }) })
+          .then((r) => r.json()).catch(() => []);
+      })(),
+    ]).then(([h, t, e, kn]) => {
+      const tg = (Array.isArray(kn) ? kn : []).map((r) => r.TG).filter((v) => Number.isFinite(v)).map((v) => v / 10);
+      this._gdMonth = tg.length ? tg.reduce((a, v) => a + Math.max(0, 18 - v), 0) / tg.length : null;
       // Franks werkelijke kosten van de laatste dag: de laatste stap omhoog van de teller.
       const fa = (e[E.actual] || []).map((r) => r.change).filter((v) => Number.isFinite(v) && v > 0);
       this._frankLastDay = fa.length ? fa[fa.length - 1] : null;
@@ -509,9 +517,17 @@ class FoxwisePanel extends HTMLElement {
     const costDiff = exp != null && lyFull != null ? exp - lyFull : null;
     // Zonder investeringen: je verbruik van vorig jaar, maar met de prijzen van nu.
     const gasNow = this._n(E.gasLast), P = this._prices();
-    const elecNow = P ? P.avg : this._n(E.price);
+    // Stroomprijs: wat je deze maand echt gemiddeld betaalde (stabieler dan de prijzen van vandaag).
+    const eCostM = this._n(E.elecCostMonth), eKwhM = this._n(E.elecMonth);
+    const elecNow = eCostM != null && eKwhM > 5 ? eCostM / eKwhM : P ? P.avg : this._n(E.price);
+    // Weer van deze maand (KNMI), zodat een zachte maand niet als besparing telt.
+    const gdMonth = this._gdMonth != null ? this._gdMonth : gdNow;
+    const lyGasDay = ly && ly.dagen ? ly.gas / ly.dagen : null;
+    const lyGasAdj = lyGasDay != null && ly.gd && gdMonth != null ? base + Math.max(lyGasDay - base, 0) * (gdMonth / ly.gd) : lyGasDay;
     const zonder = lyFull != null && ly.gasprijs && gasNow != null
-      ? lyFull + (ly.gas / ly.dagen) * dim * (gasNow - ly.gasprijs) + (ly.stroomprijs && elecNow != null ? (ly.stroom / ly.dagen) * dim * (elecNow - ly.stroomprijs) : 0)
+      ? lyFull + lyGasDay * dim * (gasNow - ly.gasprijs)
+        + (ly.stroomprijs && elecNow != null ? (ly.stroom / ly.dagen) * dim * (elecNow - ly.stroomprijs) : 0)
+        + (lyGasAdj - lyGasDay) * dim * gasNow
       : null;
     const save = zonder != null && exp != null ? zonder - exp : null;
 
@@ -547,7 +563,7 @@ class FoxwisePanel extends HTMLElement {
     // Op je hele rekening: zelfde vaste kosten voor allebei, alleen het verbruik verschilt.
     const peerBill = peerCost != null && ourCost != null && exp != null ? exp + (peerCost - ourCost) : null;
 
-    return { now, dim, since, days, ly, actual, frankExp, billDays, settle, peerBill, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, watch, prelim: days < 7, issues };
+    return { now, dim, since, days, ly, gdMonth, lyGasAdj, actual, frankExp, billDays, settle, peerBill, peerGasDay, peerElecDay, peerCost, ourCost, netElecDay, lyFull, lyPartial, exp, costDiff, costDay, zonder, save, gasNow, elecNow, gasDay, gasWithout, gasSavePct, base, k, gdNow, tNow, gas, elec, back, invest, investTotal, mood, watch, prelim: days < 7, issues };
   }
 
   _chip(pct, goodWhenDown = true) {
@@ -582,7 +598,7 @@ class FoxwisePanel extends HTMLElement {
     const how = [
       O.actual != null && O.billDays ? `Je hebt in ${O.billDays} dagen voor ${eur(O.actual, 0)} gebruikt, volgens Frank. De rest van de maand rekenen we in hetzelfde tempo.` : "",
       O.frankExp != null ? `Frank rekent elke maand vooraf wat hij verwacht: ${eur(O.frankExp, 0)} voor ${M}. Het verschil met je echte kosten komt op de factuur van de maand erna.` : "",
-      O.zonder != null ? `Zonder warmtepomp en batterij was je rekening ± ${eur(O.zonder, 0)} geweest: je verbruik van ${M} vorig jaar, met de prijzen van nu.` : "",
+      O.zonder != null ? `Zonder warmtepomp en batterij was je rekening ± ${eur(O.zonder, 0)} geweest: je verbruik van ${M} vorig jaar, met de prijzen van nu en gecorrigeerd voor het weer (deze maand ${O.gdMonth != null && O.ly && O.gdMonth < O.ly.gd ? "zachter" : "kouder"} dan vorig jaar).` : "",
       O.prelim ? `Je meter in huis meet pas ${Math.max(1, Math.round(O.days))} ${Math.round(O.days) === 1 ? "dag" : "dagen"}. Daarom staat er "voorlopig" bij sommige cijfers. Na een week worden ze betrouwbaarder.` : "",
     ].filter(Boolean);
     const verdict = `
@@ -875,7 +891,9 @@ class FoxwisePanel extends HTMLElement {
     const last = this._n(E.lastInvoice);
     if (last != null && !(months.get(key(prev)) || {}).cost) put(prev, "cost", last);
     const cur = new Date(now.getFullYear(), now.getMonth(), 1);
-    put(cur, "cost", this._n(E.expected));
+    const OT = this._over();
+    put(cur, "cost", OT.exp != null ? OT.exp : this._n(E.expected));
+    if (OT.save != null) { const m = months.get(key(cur)); m.saved = OT.save; }
     const rows = [...months.values()].sort((a, b) => a.d - b.d).slice(-12);
     const max = Math.max(1, ...rows.map((r) => (r.cost || 0) + Math.max(r.saved, 0)));
     const avg = this._n(E.avgMonth);
@@ -897,6 +915,7 @@ class FoxwisePanel extends HTMLElement {
 
   _viewKosten() {
     this._loadStats();
+    this._loadHist();
     const d = new Date();
     const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
     const act = this._n(E.actual);
@@ -925,9 +944,10 @@ class FoxwisePanel extends HTMLElement {
       : "";
 
     // Met en zonder
-    const without = exp != null ? exp + S.total : null;
-    const withoutRows = S.items.map((i) =>
-      `<div class="row between s14"><span class="soft">${i.name}${i.est ? ' <span class="tag">schatting</span>' : ""}</span><span class="num b orange">${i.v == null ? "–" : (i.v >= 0 ? "+ " : "") + eur(i.v)}</span></div>`).join("");
+    // Zelfde besparing als op het Overzicht: één berekening voor de hele app.
+    const without = OO.zonder != null ? OO.zonder : exp != null ? exp + S.total : null;
+    const withoutRows = OO.invest.map((i) =>
+      `<div class="row between s14"><span class="soft">${i.name} <span class="tag">schatting</span></span><span class="num b orange">${i.v == null ? "–" : (i.v >= 0 ? "+ " : "− ") + eur(Math.abs(i.v), 0)}</span></div>`).join("");
 
     // Rekening
     const kwh = this._n(E.elecMonth), m3 = this._n(E.gasMonth), back = this._n(E.backMonth);
@@ -952,7 +972,7 @@ class FoxwisePanel extends HTMLElement {
     return `
       ${this._head(`${MONTHS[d.getMonth()].charAt(0).toUpperCase() + MONTHS[d.getMonth()].slice(1)} ${d.getFullYear()}`, "Kosten")}
       <section class="card hero">
-        <span class="s15 lh">Deze maand betaal je ongeveer <b class="num">${eur(exp, 0)}</b>.${S.total > 0.5 ? ` Je investeringen schelen je ${sinceTxt} al <b class="num orange">${eur(S.total)}</b>.` : ""}</span>
+        <span class="s15 lh">Deze maand betaal je ongeveer <b class="num">${eur(exp, 0)}</b>.${OO.save != null && OO.save > 5 ? ` Je warmtepomp en batterij schelen je ± <b class="num orange">${eur(OO.save, 0)}</b> deze maand.` : ""}</span>
         ${pace ? `<span class="soft s13 lh">${pace}</span>` : ""}
       </section>
       <div class="grid">
@@ -971,14 +991,14 @@ class FoxwisePanel extends HTMLElement {
             ${warn}
           </section>
           <section class="card">
-            <div class="col g2"><h2>Met en zonder je investeringen</h2><span class="muted s13">Deze maand, ${sinceTxt}</span></div>
+            <div class="col g2"><h2>Met en zonder je investeringen</h2><span class="muted s13">Verwachting voor deze maand, gecorrigeerd voor het weer</span></div>
             <div class="compare">
               <div class="col g2"><span class="muted s12">Met</span><span class="num t26">${eur(exp, 0)}</span></div>
               <div class="col g2"><span class="muted s12">Zonder</span><span class="num t26 orange">${eur(without, 0)}</span></div>
             </div>
             ${withoutRows}
             <div class="row between s14"><span class="soft">Zonnepanelen</span><span class="muted">nog onbekend</span></div>
-            <span class="muted s12 lh sep">Zonnepanelen tellen mee zodra SolarEdge gekoppeld is. Tado laten we weg: wat die bespaart, kun je niet meten.</span>
+            <span class="muted s12 lh sep">Zonder = je verbruik van deze maand vorig jaar, met de prijzen van nu en het weer van nu. Dit is hetzelfde bedrag als op het Overzicht. Zonnepanelen tellen mee zodra SolarEdge gekoppeld is. Tado laten we weg: wat die bespaart, kun je niet meten.</span>
           </section>
         </div>
         <div class="col g16">
