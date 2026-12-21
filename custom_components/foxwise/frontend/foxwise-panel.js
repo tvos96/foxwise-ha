@@ -76,7 +76,7 @@ const NOTIFY = [
   { id: "zon", title: "Veel zon over", sub: "Als je meer dan 1,5 kW teruglevert en de batterij vol is" },
   { id: "duur", title: "Duur uur komt eraan", sub: "Een half uur voor het duurste uur van de dag, als dat echt duur is" },
   { id: "maand", title: "Maandoverzicht", sub: "Op de laatste dag van de maand om 21:00: kosten en besparing" },
-  { id: "storing", title: "Storing", sub: "Als batterij, warmtepomp of slimme meter een half uur geen gegevens geeft" },
+  { id: "storing", title: "Storing", sub: "Als batterij, warmtepomp, slimme meter, Tado of Frank te lang geen gegevens geeft en herladen niet helpt. Hooguit eens per 6 uur" },
 ];
 
 const HP_STATE = {
